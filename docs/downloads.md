@@ -1,6 +1,8 @@
 # Offline downloads (desktop)
 
-In **Movies & Series**, open a movie and choose **Download for later**, or use the download button beside an episode. You can also start a download from the playback screen, including the selected external subtitle. Open **Downloads** in the left column to see progress, cancel a transfer or play a completed video.
+On desktop and Android, in **Movies & Series**, open a movie and choose **Download for later**, or use the download button beside an episode. You can also start a download from the playback screen, including the selected external subtitle. Open **Downloads** to see progress, cancel a transfer or play a completed video. On Android this button is above the catalogue.
+
+Android stores videos and associated subtitles in the application's private data directory. Use **Remove → Delete saved file** in Downloads to free space; this removes the video and its saved subtitle. Uninstalling the app or clearing its storage in Android settings also removes the library and other app settings. Keep the app open while downloading; transfers do not run as an Android background download service.
 
 The Downloads library is local and does not require the provider's catalogue to load. **Play offline** serves the saved file to the built-in player over the app's local loopback server, with byte ranges for seeking. It never requests a new stream address from the provider. Resume positions are shared with online playback of the same item. **Open in VLC** works offline too, with the selected subtitle and timing offset; TuxPlayerX must remain open because its local server supplies the file.
 

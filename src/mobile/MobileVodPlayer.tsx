@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Expand, FastForward, Maximize, Minimize, Pause, Play, Rewind, Shrink, X } from 'lucide-react';
+import { Captions, Download, Expand, FastForward, Maximize, Minimize, Pause, Play, Rewind, Shrink, X } from 'lucide-react';
+import { api } from '../core/api';
+import type { VodPlayRequest } from '../core/types';
+import type { SubtitleContext, SubtitleFile } from '../core/subtitles';
+import { downloadSourceKey } from '../core/downloads';
+import { VodSubtitles } from '../core/components/VodSubtitles';
 import type { StreamFormat } from '../core/stream';
 import { cn } from '../core/utils';
 import { formatClock, loadProgress, saveProgress } from '../core/vodProgress';
@@ -10,6 +15,13 @@ import { useVideoFit } from './useVideoFit';
 import { useFullscreen } from './useFullscreen';
 
 export interface VodPlayback {
+  context: SubtitleContext;
+  subscriptionId?: number;
+  request?: VodPlayRequest;
+  downloadId?: string;
+  subtitle?: SubtitleFile | null;
+  subtitleLabel?: string;
+  subtitleDelay?: number;
   title: string;
   url: string;
   format: StreamFormat;
@@ -39,7 +51,18 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
   const hideTimer = useRef<number | undefined>(undefined);
   const [initialTime] = useState(() => loadProgress()[playback.key]?.time);
 
+  const [subtitlesOpen, setSubtitlesOpen] = useState(false);
+  const [subtitle, setSubtitle] = useState(playback.subtitle ?? null);
+  const [subtitleLabel, setSubtitleLabel] = useState(playback.subtitleLabel ?? '');
+  const [delay, setDelay] = useState(playback.subtitleDelay ?? 0);
+  const [busy, setBusy] = useState(false);
+  const saveSubtitle = async (file: SubtitleFile | null, label: string, value: number) => {
+    const list = await api.downloadList();
+    const saved = list.find(entry => playback.downloadId ? entry.id === playback.downloadId : entry.sourceKey === downloadSourceKey(playback.subscriptionId!, playback.request!) && ['complete', 'downloading'].includes(entry.status));
+    if (saved) await api.downloadSetSubtitle(saved.id, file?.id ?? null, label, value);
+  };
   useBackHandler(true, onClose);
+  useBackHandler(subtitlesOpen, () => setSubtitlesOpen(false));
   const [fit, toggleFit] = useVideoFit();
   // The video already fills the screen; the button turns it to landscape so a film uses the whole width.
   const { fullscreen, toggle: toggleFullscreen } = useFullscreen();
@@ -47,7 +70,9 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
   const showBar = () => {
     setBarVisible(true);
     window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => setBarVisible(false), BAR_HIDE_MS);
+    hideTimer.current = window.setTimeout(() => {
+      if (!rootRef.current?.contains(document.activeElement) || document.activeElement === rootRef.current) setBarVisible(false);
+    }, BAR_HIDE_MS);
   };
 
   useEffect(() => {
@@ -70,7 +95,9 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
+      if (subtitlesOpen || target?.matches('input, select, textarea')) return;
       if (target?.tagName === 'BUTTON' && event.key === 'Enter') return;
       const seek = (seconds: number) => {
         const time = surfaceRef.current?.seekBy(seconds);
@@ -105,15 +132,17 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [subtitlesOpen]);
 
   const progressPercent = position && position.duration > 0 ? (position.time / position.duration) * 100 : 0;
 
   return (
-    <div ref={rootRef} tabIndex={-1} data-nav-ignore className="fixed inset-0 z-50 bg-black text-white outline-none" onClick={showBar}>
+    <div ref={rootRef} tabIndex={-1} data-nav-scope className="fixed inset-0 z-50 bg-black text-white outline-none" onClick={showBar} onFocus={showBar}>
       <VideoSurface
         ref={surfaceRef}
         src={playback.url}
+        externalSubtitle={subtitle}
+        subtitleDelay={delay}
         format={playback.format}
         compact
         allowFullscreen={false}
@@ -149,6 +178,25 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
             {fullscreen ? <Minimize size={20} /> : <Maximize size={20} />}
           </button>
         </div>
+        <div className="pointer-events-auto mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <button className="btn-secondary" onClick={() => setSubtitlesOpen(true)}><Captions size={18} /> Subtitles</button>
+          {playback.downloadId ? <span>Playing offline</span> : playback.request && <button className="btn-secondary" disabled={busy} onClick={async () => {
+            setBusy(true);
+            try {
+              const entry = await api.downloadStart({ subscriptionId: playback.subscriptionId!, request: playback.request!, title: playback.title, context: playback.context, subtitleId: subtitle?.id ?? null, subtitleLabel, subtitleDelay: delay });
+              await api.downloadSetSubtitle(entry.id, subtitle?.id ?? null, subtitleLabel, delay);
+              onStatus('Download started. Keep TuxPlayerX open until it finishes.');
+            } catch (error) { onStatus(String(error)); }
+            finally { setBusy(false); }
+          }}><Download size={18} /> Download for later</button>}
+          {subtitle && <label>Delay (seconds; + = later) <input aria-label="Subtitle delay in seconds" className="w-20 rounded bg-slate-800 p-2" type="number" min={-600} max={600} step={0.1} value={delay} onChange={event => {
+            const value = Number(event.target.value);
+            if (Number.isFinite(value) && Math.abs(value) <= 600) {
+              setDelay(value);
+              void saveSubtitle(subtitle, subtitleLabel, value).catch(error => onStatus(String(error)));
+            }
+          }} /></label>}
+        </div>
         {position && (
           <div className="mt-3 flex items-center gap-3 text-xs text-slate-300">
             <span className="flex items-center gap-1">
@@ -164,6 +212,10 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
           </div>
         )}
       </div>
+      {subtitlesOpen && <div className="absolute inset-0 z-[60]" style={safePadding('0.5rem')}><VodSubtitles context={playback.context} selected={subtitle} onClose={() => setSubtitlesOpen(false)} onSelect={(file, label) => {
+        setSubtitle(file); setSubtitleLabel(label);
+        void saveSubtitle(file, label, delay).catch(error => onStatus(String(error)));
+      }} /></div>}
     </div>
   );
 }
