@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-subtitle-import"
+description = "Enables the subtitle_import command without any pre-configured scope."
+commands.allow = ["subtitle_import"]
+
+[[permission]]
+identifier = "deny-subtitle-import"
+description = "Denies the subtitle_import command without any pre-configured scope."
+commands.deny = ["subtitle_import"]

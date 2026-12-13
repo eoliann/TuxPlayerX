@@ -1,6 +1,19 @@
 /// Every app command, so each window gets only the commands its capability lists (security audit S6):
 /// the main window uses them all, the detached Picture-in-Picture window only `close_pip_window`.
 const COMMANDS: &[&str] = &[
+    "download_list",
+    "download_start",
+    "download_cancel",
+    "download_delete",
+    "download_play",
+    "download_set_subtitle",
+    "subtitle_status",
+    "subtitle_save_key",
+    "subtitle_login",
+    "subtitle_logout",
+    "subtitle_search",
+    "subtitle_download",
+    "subtitle_import",
     "app_info",
     "check_for_update",
     "current_platform",
