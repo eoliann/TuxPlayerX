@@ -205,6 +205,24 @@ impl Database {
         Ok(true)
     }
 
+    pub fn remote_subscription(&self, target_key: &str) -> anyhow::Result<Option<Subscription>> {
+        let id: Option<i64> = self.conn.query_row("SELECT subscription_id FROM remote_imports WHERE command_key=?1", [target_key], |row| row.get::<_, Option<i64>>(0)).optional()?.flatten();
+        match id { Some(id) => self.get_subscription(id), None => Ok(None) }
+    }
+
+    pub fn remove_remote_subscription(&self, command_key: &str, target_key: &str) -> anyhow::Result<bool> {
+        let transaction = self.conn.unchecked_transaction()?;
+        let seen: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM remote_imports WHERE command_key=?1)", [command_key], |row| row.get(0))?;
+        if seen { return Ok(false); }
+        let id: Option<i64> = transaction.query_row("SELECT subscription_id FROM remote_imports WHERE command_key=?1", [target_key], |row| row.get::<_, Option<i64>>(0)).optional()?.flatten();
+        let changed = if let Some(id) = id { transaction.execute("DELETE FROM subscriptions WHERE id=?1", [id])? > 0 } else { false };
+        // A tombstone also covers deletion arriving before a retried/in-flight add.
+        transaction.execute("INSERT OR IGNORE INTO remote_imports(command_key,subscription_id) VALUES(?1,NULL)", [target_key])?;
+        transaction.execute("INSERT INTO remote_imports(command_key,subscription_id) VALUES(?1,NULL)", [command_key])?;
+        transaction.commit()?;
+        Ok(changed)
+    }
+
     pub fn get_subscription(&self, id: i64) -> anyhow::Result<Option<Subscription>> {
         let conn = &self.conn;
         conn.query_row("SELECT * FROM subscriptions WHERE id = ?1", params![id], row_to_subscription)
@@ -545,6 +563,23 @@ mod tests {
         let mut invalid = sub.clone(); invalid.sub_type = "unsupported".into();
         assert!(db.apply_remote_subscription("command-b", &invalid).is_err());
         assert!(db.apply_remote_subscription("command-b", &sub).unwrap());
+        assert_eq!(db.list_subscriptions().unwrap().len(), 1);
+        drop(db); let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remote_removal_targets_only_its_import_and_blocks_late_add_replays() {
+        let (db, dir) = temp_db("remote-remove");
+        let sub: Subscription = serde_json::from_value(serde_json::json!({"name":"Same name","type":"m3u","url":"https://example.test/list.m3u","isDefault":false})).unwrap();
+        let manual_id = db.save_subscription(&sub).unwrap();
+        assert!(db.apply_remote_subscription("add-a", &sub).unwrap());
+        assert!(db.remove_remote_subscription("delete-a", "add-a").unwrap());
+        assert!(!db.remove_remote_subscription("delete-a", "add-a").unwrap());
+        assert!(!db.apply_remote_subscription("add-a", &sub).unwrap());
+        assert_eq!(db.list_subscriptions().unwrap().len(), 1);
+        assert_eq!(db.list_subscriptions().unwrap()[0].id, Some(manual_id));
+        assert!(!db.remove_remote_subscription("delete-b", "late-add-b").unwrap());
+        assert!(!db.apply_remote_subscription("late-add-b", &sub).unwrap());
         assert_eq!(db.list_subscriptions().unwrap().len(), 1);
         drop(db); let _ = std::fs::remove_dir_all(dir);
     }

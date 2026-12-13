@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-    paths: ['portal/**', 'tests/test_portal.py', 'scripts/package-portal.mjs', '.github/workflows/test-portal.yml']
+    paths: ['portal/**', 'tests/test_portal.py', 'tests/fixtures/**', 'scripts/package-portal.mjs', '.github/workflows/test-portal.yml']
 permissions:
   contents: read
 jobs:
@@ -25,6 +25,8 @@ jobs:
           npx vite build --config portal/vite.config.ts
           node scripts/package-portal.mjs
           php -l portal/server/api.php
+          php -l portal/server/migrations.php
+          php -l portal/server/checker.php
           php -l portal/install.php
       - name: Test real PHP authentication and device delivery
         env:
