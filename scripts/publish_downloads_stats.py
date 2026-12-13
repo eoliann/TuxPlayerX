@@ -36,8 +36,8 @@ def publish(data_dir, repository, collect, *, expected_checkout, sleep=time.slee
         state_file = data_dir / 'downloads-state.json'
         previous = charts.read_json(state_file) if state_file.exists() else None
         state = charts.apply_snapshot(previous, snapshot)
-        charts.write_outputs(data_dir, state)
-        paths = list(charts.OUTPUTS)
+        charts.write_outputs(data_dir, state, snapshot)
+        paths = [name for name in charts.OUTPUTS if (data_dir / name).exists()]
         if (data_dir / 'legacy-history.json').exists():
             paths.append('legacy-history.json')
         git('add', '--', *paths)

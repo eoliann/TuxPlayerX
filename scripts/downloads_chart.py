@@ -20,7 +20,7 @@ from pathlib import Path
 PLATFORMS = ("windows", "linux", "android")
 LABELS = {"windows": "Windows", "linux": "Linux", "android": "Android"}
 COLORS = {"windows": "#218bff", "linux": "#2da44e", "android": "#d97706"}
-OUTPUTS = ("downloads-state.json", "stats.json", "chart.svg", "chart-monthly.svg", "chart-yearly.svg",
+OUTPUTS = ("downloads-state.json", "stats.json", "chart.svg", "chart-monthly.svg", "chart-yearly.svg", "chart-platforms.svg", "chart-platforms-monthly.svg", "chart-platforms-yearly.svg", "history.json",
            "badge-windows.json", "badge-linux.json", "badge-android.json", "badge-total.json", "downloads_chart.py")
 LIMIT = 16 * 1024 * 1024
 LEGACY_SHIM = '#!/usr/bin/env python3\nprint("Legacy updater retired; use the Downloads chart workflow on main.")\n'
@@ -348,15 +348,20 @@ def json_bytes(value) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def write_outputs(directory: Path, state: dict) -> None:
+def write_outputs(directory: Path, state: dict, snapshot: dict | None = None) -> None:
     info = summary(state)
     files = {"downloads-state.json": json_bytes(state), "stats.json": json_bytes(info),
-             "chart.svg": svg(state).encode(), "chart-monthly.svg": svg(state, "monthly").encode(),
-             "chart-yearly.svg": svg(state, "yearly").encode(), "downloads_chart.py": LEGACY_SHIM.encode()}
+             "chart-platforms.svg": svg(state).encode(), "chart-platforms-monthly.svg": svg(state, "monthly").encode(),
+             "chart-platforms-yearly.svg": svg(state, "yearly").encode(), "downloads_chart.py": LEGACY_SHIM.encode()}
     for category in (*PLATFORMS, "total"):
         files[f"badge-{category}.json"] = json_bytes({"schemaVersion": 1, "label": f"{LABELS.get(category, 'App packages')} downloads",
                                                      "message": str(info["observed_package_downloads"][category]), "color": "blue", "cacheSeconds": 300})
     legacy = directory / "history.json"
+    if legacy.exists() and snapshot is not None:
+        import legacy_download_chart
+        history, graphs = legacy_download_chart.render(read_json(legacy), snapshot)
+        files["history.json"] = json_bytes(history)
+        files.update({name: graph.encode() for name, graph in graphs.items()})
     if legacy.exists() and not (directory / "legacy-history.json").exists():
         if legacy.stat().st_size > LIMIT:
             raise DataError("Legacy history exceeds the archive size limit")
@@ -386,7 +391,7 @@ def main(argv=None):
         previous = read_json(args.data_dir / "downloads-state.json") if (args.data_dir / "downloads-state.json").exists() else None
         state = apply_snapshot(previous, snapshot)
         args.data_dir.mkdir(parents=True, exist_ok=True)
-        write_outputs(args.data_dir, state)
+        write_outputs(args.data_dir, state, snapshot)
         info = summary(state)
         print(json.dumps({"repository": args.repository, "updated_at": state["last_snapshot_at"], "observed_package_downloads": info["observed_package_downloads"], "retired_package_assets": info["retired_package_assets"], "counter_regressions": len(state["counter_regressions"])}))
         return 0

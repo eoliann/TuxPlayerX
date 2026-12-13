@@ -1,6 +1,6 @@
 # Download statistics
 
-The README charts measure **observed GitHub package file-download counters**, separately for Windows, Linux and Android. It does not measure installations or unique people. GitHub does not provide those numbers through release asset counters.
+The separate platform charts measure **observed GitHub package file-download counters**, separately for Windows, Linux and Android. It does not measure installations or unique people. GitHub does not provide those numbers through release asset counters.
 
 Included files are TuxPlayerX EXE/MSI/MSIX packages, DEB/RPM/AppImage/Arch packages and Android APK files. PKGBUILD, checksums, source archives, portal ZIPs and unrelated auxiliary files are excluded. Draft and prerelease downloads are excluded.
 
@@ -12,7 +12,7 @@ The first snapshot establishes a baseline from all currently available package c
 
 Downloads lost through asset replacements before monitoring began, or between observations, cannot be recovered exactly. The ledger contains observed counters, not an assurance of a complete lifetime total. To prevent avoidable losses, release build workflows retain existing assets and upload only missing packages. Publishing a new version is the supported way to replace released application binaries.
 
-The previous `history.json` is preserved, and copied verbatim to `legacy-history.json` on migration. It mixed all asset types and contained estimated history; it cannot be split retrospectively into measured platform counts. It is not fed into the new platform charts.
+The original `history.json` continues to feed the original cumulative daily, monthly and yearly charts. Its earlier estimated values remain marked as estimates; it includes all release assets. A verbatim copy before this restoration is retained as `legacy-history.json`. The old history cannot be split retrospectively into measured platform counts.
 
 ## Reliability
 
@@ -24,7 +24,7 @@ The previous `history.json` is preserved, and copied verbatim to `legacy-history
 - Updater code lives in `main`. The data branch's legacy script is replaced with an inert compatibility message so rerunning an older release workflow cannot restore the estimated charts.
 - API credentials are used only for GitHub API requests and cannot follow redirects to external hosts. Tokens do not enter statistics files or command-line URLs.
 
-`downloads-state.json` is the authoritative ledger and daily observation history. `stats.json` is the public summary. `chart.svg`, `chart-monthly.svg`, `chart-yearly.svg` and `badge-*.json` are generated views. All live in the `downloads-data` branch. The SVG update time is UTC. GitHub/Shields caches can delay visible image refresh after a successful update.
+`downloads-state.json` is the authoritative ledger and daily observation history. `stats.json` is the public summary. `chart.svg`, `chart-monthly.svg`, `chart-yearly.svg` display the original cumulative history. `chart-platforms*.svg` display the new platform figures. `badge-*.json` are generated views. All live in the `downloads-data` branch. The SVG update time is UTC. GitHub/Shields caches can delay visible image refresh after a successful update.
 
 ## Verification
 

@@ -28,6 +28,18 @@ def snapshot(assets, stamp='2026-12-13T10:00:00Z'):
 
 
 class DownloadStatistics(unittest.TestCase):
+    def test_original_cumulative_charts_keep_estimated_history_and_show_current_total(self):
+        spec = importlib.util.spec_from_file_location("legacy_download_chart", Path(__file__).resolve().parents[1] / "scripts/legacy_download_chart.py")
+        legacy_download_chart = importlib.util.module_from_spec(spec); spec.loader.exec_module(legacy_download_chart)
+        history = [{'d': '2026-04-26', 'n': 0, 'e': 1}, {'d': '2026-12-12', 'n': 20, 'e': 1}, {'d': '2026-12-13', 'n': 30}]
+        observed, graphs = legacy_download_chart.render(history, snapshot([asset(1, count=35), asset(2, 'TuxPlayerX-portal.zip', 5)]))
+        self.assertEqual(observed[-1]['n'], 40)
+        self.assertEqual(observed[0], history[0])
+        self.assertIn('dashed = estimated', graphs['chart.svg'])
+        self.assertIn('40 total', graphs['chart.svg'])
+        self.assertIn('Monthly downloads', graphs['chart-monthly.svg'])
+        self.assertIn('Yearly downloads', graphs['chart-yearly.svg'])
+
     def test_only_application_packages_are_counted(self):
         files = [(1, 'TuxPlayerXSetup.exe', 10), (2, 'TuxPlayerX_amd64.deb', 5), (3, 'TuxPlayerX_x86_64.rpm', 3),
                  (4, 'tuxplayerx-bin-2.2.2-1-x86_64.pkg.tar.zst', 2), (5, 'TuxPlayerX-android.apk', 9),

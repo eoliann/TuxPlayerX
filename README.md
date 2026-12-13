@@ -30,23 +30,34 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=plastic)](LICENSE.md)
 
 <details open>
-<summary><b>Application package downloads · Windows / Linux / Android</b></summary>
+<summary><b>Downloads · daily (cumulative)</b></summary>
 
-These charts count application package files separately for Windows, Linux and Android. The initial counter baseline is excluded from monthly and yearly increases. [Chart method and limitations](docs/download-statistics.md).
+The original cumulative download history is restored here. Earlier estimated values remain marked with a dashed line. [Chart method and limitations](docs/download-statistics.md).
 
-<img src="https://raw.githubusercontent.com/eoliann/TuxPlayerX/downloads-data/chart.svg" alt="Observed cumulative package download counters by platform" width="760">
+<img src="https://raw.githubusercontent.com/eoliann/TuxPlayerX/downloads-data/chart.svg" alt="Cumulative downloads since the first release" width="760">
 
 </details>
 <details>
-<summary><b>Observed increases · monthly (baseline excluded)</b></summary>
+<summary><b>Downloads · monthly</b></summary>
 
 <img src="https://raw.githubusercontent.com/eoliann/TuxPlayerX/downloads-data/chart-monthly.svg" alt="Monthly downloads" width="760">
 
 </details>
 <details>
-<summary><b>Observed increases · yearly (baseline excluded)</b></summary>
+<summary><b>Downloads · yearly</b></summary>
 
 <img src="https://raw.githubusercontent.com/eoliann/TuxPlayerX/downloads-data/chart-yearly.svg" alt="Yearly downloads" width="760">
+
+</details>
+
+<details>
+<summary><b>Application packages by platform · Windows / Linux / Android</b></summary>
+
+<img src="https://raw.githubusercontent.com/eoliann/TuxPlayerX/downloads-data/chart-platforms.svg" alt="Observed package download counters by platform" width="760">
+
+<img src="https://raw.githubusercontent.com/eoliann/TuxPlayerX/downloads-data/chart-platforms-monthly.svg" alt="Observed monthly package download increases by platform" width="760">
+
+<img src="https://raw.githubusercontent.com/eoliann/TuxPlayerX/downloads-data/chart-platforms-yearly.svg" alt="Observed yearly package download increases by platform" width="760">
 
 </details>
 
