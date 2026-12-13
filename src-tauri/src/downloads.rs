@@ -262,7 +262,7 @@ async fn transfer_url(dir: &Path, id: &str, target: &str, shared: &Arc<Mutex<Sto
     let mut overlap = Vec::new();
     let mut checked = 0;
     let mut attempts = 0;
-    let mut resumed_at = 0;
+    let mut high_watermark = 0;
     let mut window = response_end;
     while let Some(data) = chunk {
         let skip = data.len().min(overlap.len() - checked);
@@ -279,7 +279,9 @@ async fn transfer_url(dir: &Path, id: &str, target: &str, shared: &Arc<Mutex<Sto
             entry.bytes = bytes;
             if !data.is_empty() { entry.error = None; }
         }
-        if bytes > resumed_at { attempts = 0; }
+        // A restart from zero only counts as progress once it passes the previous best offset.
+        // Otherwise a source that always ignores Range and drops at the same point would loop forever.
+        if bytes > high_watermark { high_watermark = bytes; attempts = 0; }
         if bytes == total { break; }
         let reason;
         match response.chunk().await {
@@ -298,7 +300,6 @@ async fn transfer_url(dir: &Path, id: &str, target: &str, shared: &Arc<Mutex<Sto
         overlap = resumed.overlap;
         checked = 0;
         chunk = Some(resumed.first);
-        resumed_at = bytes;
     }
     if bytes != total { return Err("Download incomplete: the source closed before the complete video arrived.".into()); }
     file.sync_all().await.map_err(|_| "Could not finish saving the video. Check free disk space.")?;
@@ -444,6 +445,49 @@ pub fn download_set_subtitle(app: tauri::AppHandle, manager: State<DownloadManag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_that_ignores_range_and_repeatedly_truncates_is_bounded() {
+        use std::{io::{Read, Write}, sync::atomic::{AtomicBool, Ordering}, time::Instant};
+        let id = crate::security::random_token();
+        let dir = std::env::temp_dir().join(format!("tuxplayerx-download-test-{id}"));
+        std::fs::create_dir(&dir).unwrap();
+        let shared = Arc::new(Mutex::new(Store::default()));
+        let entry = test_entry(&id); persist(&dir, &entry).unwrap();
+        shared.lock().unwrap().entries.insert(id.clone(), entry);
+        let done = Arc::new(AtomicBool::new(false)); let server_done = Arc::clone(&done);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port(); listener.set_nonblocking(true).unwrap();
+        let upstream = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut count = 0;
+            while !server_done.load(Ordering::Relaxed) && Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).unwrap(); stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                        let mut head = [0_u8; 4096]; let _ = stream.read(&mut head);
+                        let mut body = vec![0_u8; 128 * 1024]; body[4..8].copy_from_slice(b"ftyp");
+                        let header = format!("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", 256 * 1024);
+                        let _ = stream.write_all(header.as_bytes()); let _ = stream.write_all(&body);
+                        count += 1;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(1)),
+                    Err(error) => panic!("{error}"),
+                }
+            }
+            count
+        });
+        let result = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), transfer_url(&dir, &id, &format!("http://127.0.0.1:{port}/movie"), &shared, None, RetryPolicy { attempts: 2, delay: Duration::ZERO })).await
+        });
+        done.store(true, Ordering::Relaxed);
+        let count = upstream.join().unwrap();
+        assert!(result.is_ok(), "A repeating truncated response must not retry forever");
+        let result = result.unwrap(); assert!(result.is_err()); assert_eq!(count, 3);
+        finish_failure(&dir, &id, &shared, result);
+        assert_eq!(shared.lock().unwrap().entries[&id].status, "failed");
+        clean_test(&dir, &id);
+    }
 
     #[test]
     fn downloads_initial_http_206_and_follows_bounded_video_ranges() {
