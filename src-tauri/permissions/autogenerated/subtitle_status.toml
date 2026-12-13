@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-subtitle-status"
+description = "Enables the subtitle_status command without any pre-configured scope."
+commands.allow = ["subtitle_status"]
+
+[[permission]]
+identifier = "deny-subtitle-status"
+description = "Denies the subtitle_status command without any pre-configured scope."
+commands.deny = ["subtitle_status"]

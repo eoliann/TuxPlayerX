@@ -1,4 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { SubtitleFile, SubtitleStatus, SubtitleSearch, SubtitleContext } from './subtitles';
+import type { DownloadEntry, DownloadPlayback, DownloadRequest } from './downloads';
 import {
   Channel, ChannelLoadResult, EpgChannelKey, EpgGridItem, EpgNow, EpgProgram, ImportSummary, SeriesInfo, Subscription, SubscriptionInfo,
   AppSettings, AppInfo, DirectStream, StreamHeaders, VodCategory, VodDetails, VodItem, VodKind, VodPage, VodPlayRequest,
@@ -6,6 +8,19 @@ import {
 } from './types';
 
 export const api = {
+  downloadList: () => invoke<DownloadEntry[]>('download_list'),
+  downloadStart: (request: DownloadRequest) => invoke<DownloadEntry>('download_start', { ...request }),
+  downloadCancel: (id: string) => invoke<void>('download_cancel', { id }),
+  downloadDelete: (id: string) => invoke<void>('download_delete', { id }),
+  downloadPlay: (id: string) => invoke<DownloadPlayback>('download_play', { id }),
+  downloadSetSubtitle: (id: string, subtitleId: string | null, label: string, delay: number) => invoke<void>('download_set_subtitle', { id, subtitleId, label, delay }),
+  subtitleStatus: () => invoke<SubtitleStatus>('subtitle_status'),
+  subtitleSaveKey: (key: string) => invoke<void>('subtitle_save_key', { key }),
+  subtitleLogin: (username: string, password: string) => invoke<void>('subtitle_login', { username, password }),
+  subtitleLogout: () => invoke<void>('subtitle_logout'),
+  subtitleSearch: (context: SubtitleContext, language: string) => invoke<SubtitleSearch>('subtitle_search', { ...context, language, season: context.season ?? null, episode: context.episode ?? null }),
+  subtitleDownload: (fileId: number) => invoke<SubtitleFile>('subtitle_download', { fileId }),
+  subtitleImport: (content: string) => invoke<SubtitleFile>('subtitle_import', { content }),
   appInfo: () => invoke<AppInfo>('app_info'),
   currentPlatform: () => invoke<string>('current_platform'),
   listSubscriptions: () => invoke<Subscription[]>('list_subscriptions'),
@@ -36,8 +51,8 @@ export const api = {
   saveSettings: (settings: AppSettings) => invoke<void>('save_settings', { settings }),
   openPipWindow: (url: string, title: string) => invoke<void>('open_pip_window', { url, title }),
   closePipWindow: () => invoke<void>('close_pip_window'),
-  openExternalPlayer: (url: string, headers: StreamHeaders = {}) =>
-    invoke<void>('open_external_player', { url, userAgent: headers.userAgent ?? null, referrer: headers.referrer ?? null }),
+  openExternalPlayer: (url: string, headers: StreamHeaders = {}, subtitleId?: string, subtitleDelay = 0) =>
+    invoke<void>('open_external_player', { url, userAgent: headers.userAgent ?? null, referrer: headers.referrer ?? null, subtitleId: subtitleId ?? null, subtitleDelay }),
   openDetachedExternalPlayer: (url: string, headers: StreamHeaders = {}) =>
     invoke<void>('open_detached_external_player', { url, userAgent: headers.userAgent ?? null, referrer: headers.referrer ?? null }),
   startVlcBridge: (url: string, transcode = false, headers: StreamHeaders = {}) =>

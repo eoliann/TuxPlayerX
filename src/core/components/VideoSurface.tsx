@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type Reac
 import Hls from 'hls.js';
 import { AudioLines, Captions, Check, Play, RotateCw, TriangleAlert } from 'lucide-react';
 import { cn } from '../utils';
+import { srtToVtt, type SubtitleFile } from '../subtitles';
 import { loadMpegts, MPEGTS_LIVE_CONFIG, streamFormat, type StreamFormat } from '../stream';
 
 // Live-TV oriented hls.js settings, shared by the initial load and the auto-restart path.
@@ -96,6 +97,8 @@ function trackLabel(name: string | undefined, lang: string | undefined, index: n
 }
 
 interface VideoSurfaceProps {
+  externalSubtitle?: SubtitleFile | null;
+  subtitleDelay?: number;
   src: string;
   title?: string;
   autoPlay?: boolean;
@@ -143,11 +146,12 @@ export interface VideoSurfaceHandle {
 }
 
 export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(function VideoSurface(
-  { src, title, autoPlay = true, muted = false, compact = false, autoRestart = true, initialTime, onProgress, onStatus, onUnsupported, onFailed, format, className, allowFullscreen = true, fit = 'contain' },
+  { src, title, autoPlay = true, muted = false, compact = false, autoRestart = true, initialTime, onProgress, onStatus, onUnsupported, onFailed, format, className, allowFullscreen = true, fit = 'contain', externalSubtitle, subtitleDelay = 0 },
   ref,
 ) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const externalTrackRef = useRef<HTMLTrackElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const mpegtsRef = useRef<{ destroy: () => void } | null>(null);
   /** Bumped whenever the engines are torn down, so a pending asynchronous attach knows it is stale. */
@@ -179,10 +183,61 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
   const [subtitleIndex, setSubtitleIndex] = useState(-1);
   const [openMenu, setOpenMenu] = useState<'audio' | 'subtitles' | null>(null);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !externalSubtitle) return;
+    let url: string;
+    try { url = URL.createObjectURL(new Blob([srtToVtt(externalSubtitle.content, subtitleDelay)], { type: 'text/vtt' })); }
+    catch (error) { onStatusRef.current?.(String(error)); return; }
+    const track = document.createElement('track');
+    track.kind = 'subtitles';
+    track.label = 'External subtitle';
+    track.srclang = 'und';
+    track.src = url;
+    track.default = true;
+    const activate = () => {
+      if (hlsRef.current) {
+        hlsRef.current.subtitleTrack = -1;
+        hlsRef.current.subtitleDisplay = false;
+      }
+      for (const other of Array.from(video.textTracks)) {
+        if (other !== track.track && other.mode !== 'disabled') other.mode = 'disabled';
+      }
+      if (track.track.mode !== 'showing') track.track.mode = 'showing';
+    };
+    track.addEventListener('load', activate);
+    const failed = () => onStatusRef.current?.('Could not display the external subtitle. Try loading it again or open in VLC.');
+    track.addEventListener('error', failed);
+    video.addEventListener('loadedmetadata', activate);
+    externalTrackRef.current = track;
+    video.appendChild(track);
+    activate();
+    return () => {
+      if (externalTrackRef.current === track) externalTrackRef.current = null;
+      track.removeEventListener('load', activate);
+      track.removeEventListener('error', failed);
+      video.removeEventListener('loadedmetadata', activate);
+      track.track.mode = 'disabled';
+      track.remove();
+      URL.revokeObjectURL(url);
+    };
+  }, [src, externalSubtitle, subtitleDelay, restartCount]);
+
   /** Reads the available audio/subtitle tracks from hls.js or from the native media element. */
   const syncTracks = () => {
     const video = videoRef.current;
     const hls = hlsRef.current;
+    const external = externalTrackRef.current;
+    if (video && external) {
+      // hls.js also watches native text-track changes. Keep its embedded selection off so
+      // manifest updates cannot hide the external caption track or display two subtitles.
+      if (hls && hls.subtitleTrack !== -1) hls.subtitleTrack = -1;
+      if (hls?.subtitleDisplay) hls.subtitleDisplay = false;
+      for (const track of Array.from(video.textTracks)) {
+        if (track !== external.track && track.mode !== 'disabled') track.mode = 'disabled';
+      }
+      if (external.track.mode !== 'showing') external.track.mode = 'showing';
+    }
     if (hls) {
       setAudioTracks(hls.audioTracks.map((track, index) => ({ index, label: trackLabel(track.name, track.lang, index), lang: track.lang })));
       setAudioIndex(hls.audioTrack);
@@ -247,12 +302,12 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       const wanted = audioTracks.find((track) => track.lang?.toLowerCase() === prefs.audioLang?.toLowerCase());
       if (wanted && wanted.index !== audioIndex) selectAudioTrack(wanted.index, false);
     }
-    if (prefs.subtitleLang && subtitleTracks.length > 0 && subtitleIndex < 0) {
+    if (!externalSubtitle && prefs.subtitleLang && subtitleTracks.length > 0 && subtitleIndex < 0) {
       const wanted = subtitleTracks.find((track) => track.lang?.toLowerCase() === prefs.subtitleLang?.toLowerCase());
       if (wanted) selectSubtitleTrack(wanted.index, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, audioTracks, subtitleTracks]);
+  }, [src, audioTracks, subtitleTracks, externalSubtitle]);
 
   /** Wires track events for a newly created hls.js instance. */
   const watchHlsTracks = (hls: Hls) => {
@@ -796,7 +851,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
               onPick={selectAudioTrack}
             />
           )}
-          {subtitleTracks.length > 0 && (
+          {subtitleTracks.length > 0 && !externalSubtitle && (
             <TrackMenu
               icon={<Captions size={15} />}
               label="Subtitles"

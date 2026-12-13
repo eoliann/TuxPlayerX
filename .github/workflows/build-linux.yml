@@ -63,6 +63,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test subtitle handling
+        run: npm run test:subtitles
+
+      - name: Test backend
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
       - name: Build DEB and RPM packages
         run: npm run tauri:build -- --bundles deb,rpm
 

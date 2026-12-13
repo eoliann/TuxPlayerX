@@ -1,10 +1,14 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Clapperboard, ExternalLink, Film, Play, RefreshCw, Search, Star, Tv, X } from 'lucide-react';
+import { ArrowLeft, Clapperboard, Download, ExternalLink, Film, Play, RefreshCw, Search, Star, Tv, X } from 'lucide-react';
 import { SeriesEpisode, SeriesInfo, Subscription, VodCategory, VodDetails, VodItem, VodKind, VodPlayRequest } from '../../core/types';
 import { api } from '../../core/api';
 import { cn } from '../../core/utils';
 import { VideoSurface } from '../../core/components/VideoSurface';
 import { formatClock, loadProgress, saveProgress, type ProgressMap } from '../../core/vodProgress';
+import { VodSubtitles } from './VodSubtitles';
+import type { SubtitleContext, SubtitleFile } from '../../core/subtitles';
+import { downloadSourceKey, type DownloadEntry } from '../../core/downloads';
+import { DownloadLibrary } from './DownloadLibrary';
 
 interface VodViewProps {
   reloadToken: number;
@@ -17,6 +21,10 @@ interface NowPlaying {
   title: string;
   url: string;
   key: string;
+  subtitleContext: SubtitleContext;
+  request?: VodPlayRequest;
+  subscriptionId?: number;
+  downloadId?: string;
 }
 
 const CARD_WIDTH = 150;
@@ -41,8 +49,31 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
   const [series, setSeries] = useState<SeriesInfo | null>(null);
   const [seasonIndex, setSeasonIndex] = useState(0);
   const [nowPlaying, setNowPlaying] = useState<NowPlaying | null>(null);
+  const [subtitle, setSubtitle] = useState<SubtitleFile | null>(null);
+  const [subtitleLabel, setSubtitleLabel] = useState('');
+  const [subtitleDelay, setSubtitleDelay] = useState(0);
+  const [subtitlesOpen, setSubtitlesOpen] = useState(false);
+  const [openingVlc, setOpeningVlc] = useState(false);
+  const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
+  const [libraryVisible, setLibraryVisible] = useState(false);
+  const [downloadBusy, setDownloadBusy] = useState('');
+  const [downloadError, setDownloadError] = useState('');
   const [error, setError] = useState('');
   const requestSeq = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const entries = await api.downloadList();
+        if (active) { setDownloads(old => JSON.stringify(old) === JSON.stringify(entries) ? old : entries); setDownloadError(''); }
+      } catch (error) { if (active) setDownloadError(String(error)); }
+      if (active) timer = setTimeout(refresh, 1500);
+    };
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, []);
 
   useEffect(() => {
     api.listSubscriptions()
@@ -118,19 +149,23 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
     }
   };
 
-  const play = async (title: string, request: VodPlayRequest) => {
+  const play = async (title: string, request: VodPlayRequest, subtitleContext: SubtitleContext) => {
     if (!subId) return;
     try {
       const url = await api.resolveVodStream(Number(subId), request);
       onPlaybackStart();
-      setNowPlaying({ title, url, key: `${subId}|${request.kind}|${request.id}|${request.episodeNumber ?? ''}` });
+      setSubtitle(null);
+      setSubtitleLabel('');
+      setSubtitleDelay(0);
+      setSubtitlesOpen(false);
+      setNowPlaying({ title, url, key: downloadSourceKey(Number(subId), request), subtitleContext, request, subscriptionId: Number(subId) });
       onStatus(`Playing ${title}.`);
     } catch (err) {
       onStatus(`Could not start playback: ${String(err)}`);
     }
   };
 
-  const playMovie = (item: VodItem) => play(item.name, { kind: 'movie', id: item.id, extension: item.extension, cmd: item.cmd });
+  const playMovie = (item: VodItem) => play(item.name, { kind: 'movie', id: item.id, extension: item.extension, cmd: item.cmd }, { query: item.name });
   const playEpisode = (episode: SeriesEpisode) =>
     play(`${selected?.name ?? ''} · ${episode.title}`, {
       kind: 'episode',
@@ -138,10 +173,54 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
       extension: episode.extension,
       cmd: episode.cmd,
       episodeNumber: episode.cmd ? episode.number : null,
-    });
+    }, { query: selected?.name ?? '', season: series?.seasons[seasonIndex]?.number, episode: episode.number });
 
   const progress = useMemo(loadProgress, [nowPlaying, selected]);
   const season = series?.seasons[seasonIndex];
+
+  const startDownload = async (title: string, request: VodPlayRequest, context: SubtitleContext, subscriptionId = Number(subId), withSubtitle = false) => {
+    if (!subscriptionId || downloadBusy) return;
+    setDownloadBusy('start');
+    try {
+      const entry = await api.downloadStart({ subscriptionId, title, request, context, subtitleId: withSubtitle ? subtitle?.id ?? null : null, subtitleLabel: withSubtitle ? subtitleLabel : '', subtitleDelay: withSubtitle ? subtitleDelay : 0 });
+      if (withSubtitle) await api.downloadSetSubtitle(entry.id, subtitle?.id ?? null, subtitleLabel, subtitleDelay);
+      setDownloads(old => [entry, ...old.filter(item => item.id !== entry.id)]);
+      onStatus(entry.status === 'complete' ? 'This video is already available in Downloads.' : 'Download started. Keep TuxPlayerX open until it finishes.');
+      setDownloadError('');
+    } catch (error) { onStatus(String(error)); }
+    finally { setDownloadBusy(''); }
+  };
+
+  const playDownload = async (entry: DownloadEntry) => {
+    setDownloadBusy(entry.id);
+    try {
+      const saved = await api.downloadPlay(entry.id);
+      onPlaybackStart();
+      setSubtitle(saved.subtitle);
+      setSubtitleLabel(saved.entry.subtitleLabel);
+      setSubtitleDelay(saved.entry.subtitleDelay);
+      setSubtitlesOpen(false);
+      setNowPlaying({ title: entry.title, url: saved.stream.url, key: entry.sourceKey, subtitleContext: entry.context, downloadId: entry.id });
+      onStatus(saved.entry.subtitleId && !saved.subtitle ? 'Playing offline. Saved subtitle is missing; load an .srt file.' : `Playing offline: ${entry.title}`);
+    } catch (error) { setDownloadError(String(error)); }
+    finally { setDownloadBusy(''); }
+  };
+
+  const saveOfflineSubtitle = async (file: SubtitleFile | null, label: string, delay: number) => {
+    const saved = nowPlaying?.downloadId ? downloads.find(entry => entry.id === nowPlaying.downloadId) : downloads.find(entry => entry.sourceKey === nowPlaying?.key && ['complete', 'downloading'].includes(entry.status));
+    if (!saved) return;
+    await api.downloadSetSubtitle(saved.id, file?.id ?? null, label, delay);
+  };
+
+  const removeDownload = async (id: string, cancel: boolean) => {
+    setDownloadBusy(id);
+    try {
+      if (cancel) await api.downloadCancel(id); else await api.downloadDelete(id);
+      setDownloads(await api.downloadList());
+      setDownloadError('');
+    } catch (error) { setDownloadError(String(error)); }
+    finally { setDownloadBusy(''); }
+  };
 
   return (
     <div className="grid h-[calc(100vh-112px)] min-h-[620px] grid-cols-[280px_minmax(0,1fr)] gap-5">
@@ -150,6 +229,9 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
           <h2 className="text-lg font-black">Movies &amp; Series</h2>
           <p className="text-xs text-slate-500">Xtream subscriptions and MAC portals.</p>
         </div>
+        <button type="button" onClick={() => { setLibraryVisible(!libraryVisible); setSelected(null); }} className={cn('mb-3 flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold', libraryVisible ? 'bg-cyan-400 text-slate-950' : 'bg-white/5 light:bg-slate-100')}>
+          <Download size={15} /> {libraryVisible ? 'Back to catalogue' : `Downloads (${downloads.length})`}
+        </button>
         <select
           className="mb-2 w-full rounded-xl border border-white/10 bg-slate-900 px-3 py-2.5 text-sm outline-none light:border-slate-200 light:bg-white"
           value={subId}
@@ -164,7 +246,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
           {(['movie', 'series'] as VodKind[]).map((value) => (
             <button
               key={value}
-              onClick={() => setKind(value)}
+              onClick={() => { setLibraryVisible(false); setKind(value); }}
               className={cn('flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-black', kind === value ? 'bg-cyan-400 text-slate-950' : 'bg-white/5 light:bg-slate-100')}
             >
               {value === 'movie' ? <Film size={15} /> : <Tv size={15} />} {value === 'movie' ? 'Movies' : 'Series'}
@@ -190,6 +272,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
       </section>
 
       <section className="relative flex min-h-0 flex-col rounded-[2rem] border border-white/10 bg-white/[0.04] p-4 light:border-slate-200 light:bg-white">
+        {libraryVisible ? <DownloadLibrary entries={downloads} error={downloadError} busy={downloadBusy} onPlay={playDownload} onCancel={id => void removeDownload(id, true)} onDelete={id => void removeDownload(id, false)} /> : <>
         <div className="mb-3 flex items-center gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-3 text-slate-500" size={16} />
@@ -228,6 +311,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
             empty={loading ? 'Loading...' : 'No titles in this category.'}
           />
         )}
+        </>}
 
         {selected && !nowPlaying && (
           <div className="absolute inset-0 z-10 flex flex-col overflow-hidden rounded-[2rem] bg-slate-950/[0.97] p-5 backdrop-blur light:bg-white/[0.98]">
@@ -258,6 +342,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                       <Play size={16} fill="currentColor" />
                       {progress[`${subId}|movie|${selected.id}|`] ? `Resume from ${formatClock(progress[`${subId}|movie|${selected.id}|`].time)}` : 'Play'}
                     </button>
+                    <button type="button" className="btn-secondary" disabled={Boolean(downloadBusy)} onClick={() => void startDownload(selected.name, { kind: 'movie', id: selected.id, extension: selected.extension, cmd: selected.cmd }, { query: selected.name })}><Download size={15} /> Download for later</button>
                   </div>
                 ) : !series ? (
                   <div className="mt-5 text-sm text-slate-500">Loading episodes...</div>
@@ -274,7 +359,8 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                       {season?.episodes.map((episode) => {
                         const saved = progress[`${subId}|episode|${episode.id}|${episode.cmd ? episode.number : ''}`];
                         return (
-                          <button key={episode.id} onClick={() => playEpisode(episode)} className="flex w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-left hover:bg-white/[0.07] light:border-slate-200 light:bg-slate-50">
+                          <div key={episode.id} className="flex w-full items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] p-3 light:border-slate-200 light:bg-slate-50">
+                          <button onClick={() => playEpisode(episode)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cyan-400/15 text-xs font-black text-cyan-300 light:text-cyan-700">{episode.number || '•'}</span>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-bold">{episode.title}</span>
@@ -284,6 +370,8 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                             {episode.duration && <span className="shrink-0 text-xs text-slate-500">{episode.duration}</span>}
                             <Play size={16} className="shrink-0 text-cyan-300" />
                           </button>
+                          <button type="button" className="btn-secondary shrink-0" title="Download episode for later" aria-label={`Download ${episode.title} for later`} disabled={Boolean(downloadBusy)} onClick={() => void startDownload(`${selected.name} · ${episode.title}`, { kind: 'episode', id: episode.id, extension: episode.extension, cmd: episode.cmd, episodeNumber: episode.cmd ? episode.number : null }, { query: selected.name, season: season?.number, episode: episode.number })}><Download size={15} /></button>
+                          </div>
                         );
                       })}
                       {season?.episodes.length === 0 && <div className="text-sm text-slate-500">No episodes in this season.</div>}
@@ -301,21 +389,42 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
               <h2 className="truncate text-lg font-black">{nowPlaying.title}</h2>
               <div className="flex shrink-0 gap-2">
                 <button
-                  onClick={() => {
-                    api.openExternalPlayer(nowPlaying.url).catch((err) => onStatus(String(err)));
-                    setNowPlaying(null);
-                    onStatus('Opened in VLC.');
+                  disabled={openingVlc}
+                  onClick={async () => {
+                    setOpeningVlc(true);
+                    try {
+                      await api.openExternalPlayer(nowPlaying.url, {}, subtitle?.id, subtitleDelay);
+                      await saveOfflineSubtitle(subtitle, subtitleLabel, subtitleDelay).catch(error => onStatus(String(error)));
+                      setNowPlaying(null);
+                      onStatus('Opened in VLC.');
+                    } catch (err) { onStatus(String(err)); }
+                    finally { setOpeningVlc(false); }
                   }}
                   className="btn-secondary"
                 >
                   <ExternalLink size={15} /> Open in VLC
                 </button>
-                <button onClick={() => setNowPlaying(null)} className="btn-secondary"><X size={15} /> Close</button>
+                <button disabled={openingVlc} onClick={() => { void saveOfflineSubtitle(subtitle, subtitleLabel, subtitleDelay).catch(error => onStatus(String(error))); setNowPlaying(null); }} className="btn-secondary"><X size={15} /> Close</button>
               </div>
+            </div>
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+              {nowPlaying.downloadId ? <span className="rounded-lg bg-emerald-400/15 px-2 py-1 text-emerald-300">Playing offline</span> : nowPlaying.request && <button type="button" className="btn-secondary" disabled={Boolean(downloadBusy)} onClick={() => void startDownload(nowPlaying.title, nowPlaying.request!, nowPlaying.subtitleContext, nowPlaying.subscriptionId, true)}><Download size={14} /> Download for later</button>}
+              <button type="button" className="btn-secondary" disabled={openingVlc} onClick={() => setSubtitlesOpen(true)}>Subtitles · Search / Load .srt</button>
+              {subtitle && <>
+                <span className="max-w-64 truncate" title={subtitleLabel}>{subtitleLabel}</span>
+                <label>Delay (seconds; + = later) <input aria-label="Subtitle delay in seconds" type="number" min={-600} max={600} step={0.1} value={subtitleDelay} onChange={e => {
+                  const value = Number(e.target.value);
+                  if (Number.isFinite(value)) setSubtitleDelay(Math.max(-600, Math.min(600, value)));
+                }} onBlur={() => void saveOfflineSubtitle(subtitle, subtitleLabel, subtitleDelay).catch(error => onStatus(String(error)))} className="w-20 rounded border border-white/20 bg-slate-900 p-1 light:bg-white" /></label>
+                <button type="button" className="btn-secondary" onClick={() => { setSubtitle(null); setSubtitleLabel(''); setSubtitleDelay(0); void saveOfflineSubtitle(null, '', 0).catch(error => onStatus(String(error))); }}>Off</button>
+              </>}
             </div>
             <div className="min-h-0 flex-1">
               <VideoSurface
                 src={nowPlaying.url}
+                format={nowPlaying.downloadId ? 'native' : undefined}
+                externalSubtitle={subtitle}
+                subtitleDelay={subtitleDelay}
                 title={nowPlaying.title}
                 autoRestart={false}
                 initialTime={loadProgress()[nowPlaying.key]?.time}
@@ -324,6 +433,11 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
               />
             </div>
             <p className="mt-2 text-xs text-slate-500">If the video does not start, the format may not be supported by the built-in player; use Open in VLC.</p>
+            {subtitlesOpen && <VodSubtitles key={nowPlaying.key} context={nowPlaying.subtitleContext} selected={subtitle} onSelect={(file, label) => {
+              setSubtitle(file); setSubtitleLabel(label); setSubtitleDelay(0);
+              void saveOfflineSubtitle(file, label, 0).catch(error => onStatus(String(error)));
+              onStatus(file ? `Subtitle loaded: ${label}` : 'External subtitle turned off.');
+            }} onClose={() => setSubtitlesOpen(false)} />}
           </div>
         )}
       </section>

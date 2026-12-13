@@ -1,0 +1,25 @@
+# Offline downloads (desktop)
+
+In **Movies & Series**, open a movie and choose **Download for later**, or use the download button beside an episode. You can also start a download from the playback screen, including the selected external subtitle. Open **Downloads** in the left column to see progress, cancel a transfer or play a completed video.
+
+The Downloads library is local and does not require the provider's catalogue to load. **Play offline** serves the saved file to the built-in player over the app's local loopback server, with byte ranges for seeking. It never requests a new stream address from the provider. Resume positions are shared with online playback of the same item. **Open in VLC** works offline too, with the selected subtitle and timing offset; TuxPlayerX must remain open because its local server supplies the file.
+
+## Supported sources
+
+The source must provide a complete HTTP/HTTPS video file with a positive Content-Length. MP4/MOV-family containers, MKV, WebM, AVI and MPEG-TS are recognized from the file contents. Native playback depends on the system WebView's codec support; use VLC for unsupported files.
+
+HLS/DASH playlists cannot be saved by this implementation: saving the playlist would not save the video segments. Such sources, HTML error pages, empty files, HTTP errors, mismatched sizes and interrupted transfers are rejected and never marked ready offline. Two downloads can run at once; each file is limited to 100 GB. The library stores up to 1000 entries. The source must allow the transfer; the feature does not bypass encryption or access restrictions.
+
+Keep the application open until downloads finish. The UI shows bytes and percentage. Cancel stops the transfer and removes the partial file. A network failure, disk-full error or app exit leaves an entry explaining the failure. Downloads do not resume partial transfers in this version: remove the failed/cancelled entry and start again from the catalogue. Once complete, the file can be watched without internet or another provider login.
+
+## Files and subtitles
+
+Video files and the local library index are stored in the application's data directory, under `downloads/`. They remain until you choose **Remove → Delete saved file**. Removing a library item deletes only that item's app-managed video, subtitle and metadata. Application backup/restore does not include these large media files.
+
+If an external subtitle is selected when a download begins, it is copied into the library. Subtitles selected afterward for the same movie/episode are saved with the library item too. Closing playback saves the current subtitle and delay; the delay is also saved when its field loses focus. The offline subtitle copy survives clearing the temporary subtitle cache. You may search for a different subtitle when online or import a local `.srt` while offline.
+
+Stream URLs, portal commands and provider credentials are not persisted in download metadata. File names use random library IDs and verified container extensions; neither provider titles nor remote file names become filesystem paths. The loopback server serves only files explicitly verified by the library, requires a random session token and supports GET/HEAD with single byte ranges.
+
+## Checks
+
+`npm run test:subtitles:browser` (with the Vite dev server running) includes mocked download tests for progress, cancellation, deletion confirmation, subtitle retention, offline playback without provider resolution and restoring subtitle delay. `cargo test --manifest-path src-tauri/Cargo.toml` includes range parsing, source/container validation and path validation checks. A real provider transfer and installed-player check must use a source you can access.

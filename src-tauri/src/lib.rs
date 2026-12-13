@@ -5,6 +5,8 @@ mod providers;
 mod secret_store;
 mod security;
 mod updates;
+mod subtitles;
+mod downloads;
 mod xtream;
 
 use std::fs;
@@ -303,7 +305,7 @@ fn add_vlc_http_headers(cmd: &mut Command, user_agent: Option<&str>, referrer: O
     }
 }
 
-fn open_player_process(state: State<AppState>, url: String, detached: bool, user_agent: Option<String>, referrer: Option<String>) -> Result<(), String> {
+fn open_player_process(state: State<AppState>, url: String, detached: bool, user_agent: Option<String>, referrer: Option<String>, subtitle: Option<PathBuf>, subtitle_delay: f64) -> Result<(), String> {
     // Only network streams reach the player: a playlist line such as `--config=...` or `\\host\share\x`
     // must not become a player option or a network-share access.
     let url = security::check_stream_url(&url)?.to_string();
@@ -335,6 +337,10 @@ fn open_player_process(state: State<AppState>, url: String, detached: bool, user
     }
 
     add_vlc_http_headers(&mut cmd, user_agent.as_deref(), referrer.as_deref());
+    if let Some(path) = subtitle {
+        cmd.arg(format!("--sub-file={}", path.to_string_lossy()));
+        cmd.arg(format!("--sub-delay={subtitle_delay}"));
+    }
     cmd.arg(url);
 
     let child = cmd
@@ -715,15 +721,18 @@ fn shutdown_playback(state: State<AppState>, app: tauri::AppHandle) -> Result<()
 }
 
 #[tauri::command(async)]
-fn open_external_player(state: State<AppState>, url: String, user_agent: Option<String>, referrer: Option<String>) -> Result<(), String> {
+fn open_external_player(state: State<AppState>, app: tauri::AppHandle, url: String, user_agent: Option<String>, referrer: Option<String>, subtitle_id: Option<String>, subtitle_delay: Option<f64>) -> Result<(), String> {
+    let subtitle = subtitle_id.as_deref().map(|id| subtitles::cached_path(&app, id)).transpose()?;
+    let delay = subtitle_delay.unwrap_or(0.0);
+    if !delay.is_finite() || delay.abs() > 600.0 { return Err("Subtitle delay must be between -600 and 600 seconds.".into()); }
     stop_vlc_bridge_internal(&state)?;
-    open_player_process(state, url, false, user_agent, referrer)
+    open_player_process(state, url, false, user_agent, referrer, subtitle, delay)
 }
 
 #[tauri::command(async)]
 fn open_detached_external_player(state: State<AppState>, url: String, user_agent: Option<String>, referrer: Option<String>) -> Result<(), String> {
     stop_vlc_bridge_internal(&state)?;
-    open_player_process(state, url, true, user_agent, referrer)
+    open_player_process(state, url, true, user_agent, referrer, None, 0.0)
 }
 
 #[tauri::command]
@@ -836,6 +845,8 @@ pub fn run() {
             let db_path = app_data.join("tuxplayerx.sqlite3");
             let db = Database::new(db_path).map_err(|e| Box::<dyn std::error::Error>::from(e))?;
             app.manage(AppState { db: Mutex::new(db), external_player: Mutex::new(None), vlc_bridge: Mutex::new(None) });
+            app.manage(subtitles::SubtitleService::default());
+            app.manage(downloads::DownloadManager::default());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -854,6 +865,19 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            downloads::download_list,
+            downloads::download_start,
+            downloads::download_cancel,
+            downloads::download_delete,
+            downloads::download_play,
+            downloads::download_set_subtitle,
+            subtitles::subtitle_status,
+            subtitles::subtitle_save_key,
+            subtitles::subtitle_login,
+            subtitles::subtitle_logout,
+            subtitles::subtitle_search,
+            subtitles::subtitle_download,
+            subtitles::subtitle_import,
             app_info,
             check_for_update,
             current_platform,

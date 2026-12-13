@@ -6,12 +6,13 @@
 //! rewrites HLS playlists so every segment, key and variant playlist also goes through it.
 //! Nothing is decoded or re-encoded here; bytes are passed through as they arrive.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::{collections::HashMap, io::SeekFrom, path::PathBuf};
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE, REFERER, USER_AGENT};
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, AsyncSeekExt};
 use tokio::net::{TcpListener, TcpStream};
 use url::Url;
 
@@ -189,6 +190,67 @@ pub async fn prepare(target: &str, headers: &StreamHeaders) -> anyhow::Result<Di
     Ok(DirectStream { url: proxy.url_for(target, headers, name), format: format.to_string() })
 }
 
+fn local_files() -> &'static Mutex<HashMap<String, PathBuf>> {
+    static FILES: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    FILES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Called only after the offline library has verified ownership and completion of the file.
+pub async fn prepare_local(path: PathBuf, id: &str) -> anyhow::Result<DirectStream> {
+    let proxy = proxy().await?;
+    let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("mp4").to_string();
+    local_files().lock().map_err(|_| anyhow::anyhow!("Offline playback unavailable"))?.insert(id.to_string(), path);
+    Ok(DirectStream { url: format!("http://127.0.0.1:{}/{}/offline/{id}/video.{extension}", proxy.port, proxy.token), format: "native".into() })
+}
+
+fn byte_range(value: Option<&str>, size: u64) -> Result<(u64, u64, bool), ()> {
+    if size == 0 { return Err(()); }
+    let Some(value) = value else { return Ok((0, size - 1, false)) };
+    let value = value.strip_prefix("bytes=").ok_or(())?;
+    if value.contains(',') { return Err(()); }
+    let (start, end) = value.split_once('-').ok_or(())?;
+    if start.is_empty() {
+        let suffix: u64 = end.parse().map_err(|_| ())?;
+        if suffix == 0 { return Err(()); }
+        return Ok((size.saturating_sub(suffix), size - 1, true));
+    }
+    let start: u64 = start.parse().map_err(|_| ())?;
+    let end = if end.is_empty() { size - 1 } else { end.parse::<u64>().map_err(|_| ())?.min(size - 1) };
+    if start >= size || start > end { return Err(()); }
+    Ok((start, end, true))
+}
+
+async fn serve_local(stream: &mut TcpStream, id: &str, method: &str, range: Option<&str>, origin: Option<&str>) -> anyhow::Result<()> {
+    if !matches!(method, "GET" | "HEAD") { return respond(stream, "405 Method Not Allowed", "text/plain", b"GET or HEAD required", origin).await; }
+    let path = local_files().lock().ok().and_then(|files| files.get(id).cloned());
+    let Some(path) = path else { return respond(stream, "404 Not Found", "text/plain", b"Offline file unavailable", origin).await };
+    let Ok(mut file) = tokio::fs::File::open(&path).await else { return respond(stream, "404 Not Found", "text/plain", b"Offline file missing", origin).await };
+    let size = file.metadata().await?.len();
+    let (start, end, partial) = match byte_range(range, size) {
+        Ok(range) => range,
+        Err(_) => return write_all(stream, format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\n{}\r\n", common_headers(origin)).as_bytes()).await,
+    };
+    let mime = match path.extension().and_then(|s| s.to_str()).unwrap_or("") {
+        "mp4" | "mov" => "video/mp4", "webm" => "video/webm", "mkv" => "video/x-matroska", "avi" => "video/x-msvideo", "ts" => "video/mp2t", _ => "application/octet-stream",
+    };
+    let length = end - start + 1;
+    let status = if partial { "206 Partial Content" } else { "200 OK" };
+    let content_range = if partial { format!("Content-Range: bytes {start}-{end}/{size}\r\n") } else { String::new() };
+    write_all(stream, format!("HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\n{content_range}{}\r\n", common_headers(origin)).as_bytes()).await?;
+    if method == "HEAD" { return Ok(()); }
+    file.seek(SeekFrom::Start(start)).await?;
+    let mut remaining = length;
+    let mut buffer = vec![0_u8; 64 * 1024];
+    while remaining > 0 {
+        let wanted = remaining.min(buffer.len() as u64) as usize;
+        let read = file.read(&mut buffer[..wanted]).await?;
+        if read == 0 { break; }
+        write_all(stream, &buffer[..read]).await?;
+        remaining -= read as u64;
+    }
+    Ok(())
+}
+
 /// Most connections the proxy serves at the same time.
 const MAX_CONNECTIONS: usize = 64;
 /// Longest time a client may take to send its request head.
@@ -269,6 +331,10 @@ async fn handle(mut stream: TcpStream, proxy: &Proxy) -> anyhow::Result<()> {
     let given_token = request_url.path_segments().and_then(|mut segments| segments.next()).unwrap_or_default();
     if !crate::security::constant_time_eq(given_token.as_bytes(), proxy.token.as_bytes()) {
         return respond(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", origin).await;
+    }
+    let segments: Vec<_> = request_url.path_segments().map(|s| s.collect()).unwrap_or_default();
+    if segments.get(1) == Some(&"offline") {
+        return serve_local(&mut stream, segments.get(2).copied().unwrap_or(""), &method, range.as_deref(), origin).await;
     }
     let query = |key: &str| request_url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
     let Some(target) = query("u") else {
@@ -394,6 +460,44 @@ fn rewrite_uri_attributes(line: &str, proxied: &dyn Fn(&str) -> Option<String>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_ranges_support_seeking_and_reject_bad_requests() {
+        assert_eq!(byte_range(None, 100), Ok((0, 99, false)));
+        assert_eq!(byte_range(Some("bytes=10-19"), 100), Ok((10, 19, true)));
+        assert_eq!(byte_range(Some("bytes=90-"), 100), Ok((90, 99, true)));
+        assert_eq!(byte_range(Some("bytes=-20"), 100), Ok((80, 99, true)));
+        assert_eq!(byte_range(Some("bytes=-200"), 100), Ok((0, 99, true)));
+        for value in ["bytes=100-", "bytes=50-10", "bytes=-0", "bytes=0-1,4-5", "bad"] { assert!(byte_range(Some(value), 100).is_err()); }
+    }
+
+    #[test]
+    fn serves_offline_files_with_ranges_and_session_token() {
+        let id = crate::security::random_token();
+        let path = std::env::temp_dir().join(format!("tuxplayerx-offline-test-{id}.mp4"));
+        std::fs::write(&path, b"0123456789").unwrap();
+        tauri::async_runtime::block_on(async {
+            let direct = prepare_local(path.clone(), &id).await.unwrap();
+            let client = reqwest::Client::new();
+            let response = client.get(&direct.url).header("Range", "bytes=3-5").header("Origin", "http://tauri.localhost").send().await.unwrap();
+            assert_eq!(response.status(), 206);
+            assert_eq!(response.headers()["content-range"], "bytes 3-5/10");
+            assert_eq!(response.headers()["access-control-allow-origin"], "http://tauri.localhost");
+            assert_eq!(response.bytes().await.unwrap().as_ref(), b"345");
+            let head = client.head(&direct.url).send().await.unwrap();
+            assert_eq!(head.status(), 200); assert_eq!(head.headers()["content-length"], "10");
+            assert!(head.bytes().await.unwrap().is_empty());
+            assert_eq!(client.get(&direct.url).header("Range", "bytes=20-").send().await.unwrap().status(), 416);
+            let url = Url::parse(&direct.url).unwrap();
+            let token = url.path_segments().unwrap().next().unwrap();
+            let wrong = direct.url.replace(token, "wrong-token");
+            assert_eq!(client.get(wrong).send().await.unwrap().status(), 403);
+            let unknown = direct.url.replace(&id, "unknown-file");
+            assert_eq!(client.get(unknown).send().await.unwrap().status(), 404);
+        });
+        local_files().lock().unwrap().remove(&id);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn detects_formats_from_url_and_bytes() {
