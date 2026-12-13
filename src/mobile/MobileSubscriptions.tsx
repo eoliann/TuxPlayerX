@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CheckCircle2, FileUp, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Subscription, SubscriptionType } from '../core/types';
 import { api } from '../core/api';
 import { cn, daysUntilExpiry, formatExpiry, maskMac } from '../core/utils';
@@ -25,6 +25,7 @@ export function MobileSubscriptions({ onChanged, onStatus }: Props) {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [form, setForm] = useState<Subscription | null>(null);
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useBackHandler(form !== null, () => setForm(null));
@@ -38,6 +39,18 @@ export function MobileSubscriptions({ onChanged, onStatus }: Props) {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const refreshInfo = async (sub: Subscription) => {
+    if (sub.id == null) return;
+    setRefreshing(sub.id);
+    try {
+      const info = await api.refreshSubscriptionInfo(sub.id);
+      await load();
+      onStatus(`Info refreshed: ${info.status} · Expires: ${formatExpiry(info.expiresAt)}`);
+      onChanged();
+    } catch (error) { onStatus(String(error)); }
+    finally { setRefreshing(null); }
+  };
 
   /** The picked file is copied into the app's storage, so it can be read again when channels reload. */
   const importFile = async (file: File) => {
@@ -184,13 +197,14 @@ export function MobileSubscriptions({ onChanged, onStatus }: Props) {
                   {sub.isDefault && <CheckCircle2 size={16} className="shrink-0 text-emerald-400" />}
                 </div>
                 <div className="mt-1 truncate text-xs text-slate-400">{sub.type === 'm3u' ? sub.url : `${sub.portalUrl} · ${maskMac(sub.macAddress)}`}</div>
-                {sub.expiresAt && (
+                {(
                   <div className={cn('mt-1 text-xs', days !== null && days <= 7 ? 'text-amber-300' : 'text-slate-400')}>Expires: {formatExpiry(sub.expiresAt)}</div>
                 )}
               </div>
               <span className="shrink-0 rounded-full border border-white/10 px-3 py-1 text-xs font-black uppercase light:border-slate-200">{sub.type}</span>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" className="btn-secondary" disabled={refreshing !== null} onClick={() => void refreshInfo(sub)}><RefreshCw size={16} className={refreshing === sub.id ? 'animate-spin' : ''} /> Refresh info</button>
               {!sub.isDefault && (
                 <button type="button" onClick={() => makeDefault(sub)} className="btn-secondary">
                   <CheckCircle2 size={16} /> Default

@@ -1,11 +1,11 @@
-# Subtitles in Movies & Series (desktop)
+# Subtitles in Movies & Series
 
-Start a movie or episode, then choose **Subtitles · Search / Load .srt**.
+Start a movie or episode, then choose **Subtitles · Search / Load .srt** on desktop or **Subtitles** on Android. The same API key setup, Romanian search and local SRT import are available in both editions. Configure the key separately on each device.
 
 - **Search** uses OpenSubtitles.com, with Romanian (`ro`) selected by default. The title and available season/episode numbers are filled in; edit them if the provider uses an unusual title. Results show the release, file name, language, download count and hearing-impaired flag. Choose the release that matches your video. The first result page is shown; refine the search when there are more results.
 - **Load .srt** works without an API key or account. Extract ZIP/RAR archives first. Files must be under 4 MB. UTF-8, UTF-16 with BOM and legacy Windows-1250 Romanian files are supported.
 - **Delay** adjusts timing in seconds, from -600 to +600. Positive values display the subtitle later. **Off** removes the external subtitle; embedded subtitle tracks remain available through the player's existing menu.
-- **Open in VLC** passes the selected subtitle and delay to VLC. The built-in player closes only after the external player starts successfully.
+- **Open in VLC** on desktop passes the selected subtitle and delay to VLC. The built-in player closes only after the external player starts successfully.
 
 ## Get an API key
 

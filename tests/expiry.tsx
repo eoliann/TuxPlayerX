@@ -16,12 +16,17 @@ const date = (offset: number) => {
 const sub = (id: number, name: string, expiresAt: string): Subscription => ({ id, name, expiresAt, type: 'm3u', url: 'https://example.test/playlist.m3u', isDefault: false });
 let subscriptions = [sub(1, 'Cached zero date', '0000-00-00 00:00:00'), sub(2, 'Future subscription', date(30)), sub(3, 'Unlimited subscription', 'Unlimited')];
 const settings: AppSettings = { theme: 'dark', networkCacheMs: 3000, autoLoadDefault: false, autoRestart: false, externalPlayerCommand: 'vlc', epgUrl: '', epgTimezoneMode: 'auto', epgTimeOffsetMinutes: 0, resumeLastChannel: false, playbackEngine: 'auto', checkUpdates: false };
-testWindow.__TAURI_INTERNALS__ = { invoke: async (cmd: string) => {
+testWindow.__TAURI_INTERNALS__ = { invoke: async (cmd: string, args: { id?: number } = {}) => {
   calls.push(cmd);
   switch (cmd) {
     case 'get_settings': return settings;
     case 'list_subscriptions': return structuredClone(subscriptions);
     case 'shutdown_playback': return;
+    case 'refresh_subscription_info': {
+      const current = subscriptions.find(sub => sub.id === args.id)!;
+      current.expiresAt = '2027-12-19';
+      return { status: 'Active', expiresAt: current.expiresAt, activeConnections: 0, maxConnections: 1 };
+    }
     default: throw new Error(`Unexpected command: ${cmd}`);
   }
 } };
@@ -53,6 +58,14 @@ async function run() {
   root.render(<MobileSubscriptions onChanged={() => {}} onStatus={() => {}} />);
   await until(() => document.body.textContent?.includes('Cached zero date'), 'mobile cards');
   assert(document.body.textContent?.includes('Expires: Unknown') && !document.body.textContent?.includes('0000-00-00'), 'Mobile subscription cards also hide invalid cached dates');
+  Array.from(document.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Refresh info')!.click();
+  await until(() => document.body.textContent?.includes('Expires: 2027-12-19'), 'mobile refreshed expiry');
+  assert(calls.includes('refresh_subscription_info'), 'Mobile Refresh info requests provider data and reloads the saved expiry');
+  root.unmount(); root = createRoot(document.getElementById('root')!); root.render(<App />);
+  await until(() => Array.from(document.querySelectorAll('nav button')).some(button => button.textContent?.trim() === 'Subscriptions'), 'desktop reopened');
+  (Array.from(document.querySelectorAll('nav button')).find(button => button.textContent?.trim() === 'Subscriptions') as HTMLButtonElement).click();
+  await until(() => document.body.textContent?.includes('2027-12-19'), 'desktop saved expiry');
+  assert(true, 'Refreshed real-format expiry remains visible when the subscription screen reopens');
   testWindow.expiryTest = { ok: true, checks };
 }
 run().catch(error => { testWindow.expiryTest = { ok: false, error: String(error), checks }; console.error(error); });
