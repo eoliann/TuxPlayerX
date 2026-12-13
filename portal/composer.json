@@ -6,7 +6,7 @@
     "phpmailer/phpmailer": "7.5.0"
   },
   "config": {
-    "allow-plugins": false,
+    "allow-plugins": {},
     "sort-packages": true
   }
 }
