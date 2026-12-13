@@ -208,6 +208,10 @@ class PortalIntegration(unittest.TestCase):
         self.assertEqual(self.call('delete-subscription', body, client, csrf)[0], 200)
         self.assertEqual(self.db.execute("select count(*) from commands where target_id=? and action='delete'", (original,)).fetchone()[0], 1)
         self.assertEqual(self.call('forget', body, client, csrf)[0], 409)
+        hidden = self.call('commands', client=client, query='&deviceId=' + device['deviceId'])[1]
+        self.assertFalse(any(row['id'] == original for row in hidden['commands']))
+        self.assertEqual(hidden['pendingDeletions'], 1)
+        # The command stays queued even though the browser entry is removed immediately.
         self.assertEqual(self.call('device/poll', {}, key=device['deviceKey'])[1]['commands'], [], 'Old clients must not receive unsupported deletions')
         self.call('device/ack', {'id': original, 'status': 'applied'}, key=device['deviceKey'])
         self.assertEqual(self.db.execute('select status from commands where id=?', (original,)).fetchone()[0], 'delete_pending')

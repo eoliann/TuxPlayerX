@@ -294,7 +294,8 @@ try {
     $device = query($db, 'SELECT id FROM devices WHERE id=? AND owner_id=?', [$deviceId, $user['id']])->fetch();
     if (!$device) reject('Dispozitiv necunoscut.', 404);
     if ($route === 'commands' && $method === 'GET') {
-        reply(['commands' => query($db, "SELECT id,name,kind,status,created_at AS createdAt,applied_at AS appliedAt,health_status AS healthStatus,health_checked_at AS healthCheckedAt,health_expires_at AS healthExpiresAt,health_channel_count AS healthChannelCount FROM commands WHERE device_id=? AND action='add' ORDER BY created_at DESC,id DESC LIMIT 100", [$deviceId])->fetchAll()]);
+        reply(['commands' => query($db, "SELECT id,name,kind,status,created_at AS createdAt,applied_at AS appliedAt,health_status AS healthStatus,health_checked_at AS healthCheckedAt,health_expires_at AS healthExpiresAt,health_channel_count AS healthChannelCount FROM commands WHERE device_id=? AND action='add' AND status NOT IN ('delete_pending','deleted') ORDER BY created_at DESC,id DESC LIMIT 100", [$deviceId])->fetchAll(),
+            'pendingDeletions' => query($db, "SELECT COUNT(*) FROM commands WHERE device_id=? AND action='add' AND status='delete_pending'", [$deviceId])->fetchColumn()]);
     }
     if ($route === 'queue' && $method === 'POST') {
         limit_requests($db, 'queue:' . $user['id'], 100, 3600);
