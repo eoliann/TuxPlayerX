@@ -1,0 +1,12 @@
+{
+  "name": "tuxplayerx/device-portal",
+  "type": "project",
+  "require": {
+    "php": ">=8.1",
+    "phpmailer/phpmailer": "7.5.0"
+  },
+  "config": {
+    "allow-plugins": false,
+    "sort-packages": true
+  }
+}

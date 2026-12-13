@@ -26,7 +26,7 @@ if (!session.headers.get('cache-control')?.includes('no-store')) throw new Error
 if (process.argv.includes('--require-hsts') && !session.headers.get('strict-transport-security')?.includes('max-age=')) throw new Error('HSTS header missing');
 const nonce = session.data.csrf;
 const body = { deviceId: '0'.repeat(32), id: '0'.repeat(32), code: 'ABCD2345', owner_id: 1, user: { id: 1, username: 'admin' }, subscription: { name: 'Blocked security test', type: 'm3u', url: 'https://example.invalid/security-check' } };
-for (const route of ['queue','pair','delete-subscription','forget','check-subscription','check-all','line/save','line/check','line/remove','cancel','revoke','password','execute']) {
+for (const route of ['queue','pair','delete-subscription','forget','check-subscription','check-all','line/save','line/check','line/remove','admin/create','admin/status','admin/delete','cancel','revoke','password','execute']) {
   expect((await call(route, body, nonce)).status, 401, route + ' requires account login even with a valid anonymous CSRF token');
 }
 expect((await call('queue', body, nonce, base.origin, { 'X-Tux-Device-Key': 'a'.repeat(64), 'X-User-Id': '1' })).status, 401, 'Device/user headers do not bypass browser login');

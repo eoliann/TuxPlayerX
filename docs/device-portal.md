@@ -31,6 +31,7 @@ Requirements: PHP 8.1 or later with native `sqlite3` and `openssl`, an HTTPS dom
 Build the installer on a development computer:
 
 ```text
+composer install --working-dir=portal --no-dev --no-scripts --no-plugins --prefer-dist
 npx tsc --project portal/tsconfig.json --noEmit
 npx vite build --config portal/vite.config.ts
 node scripts/package-portal.mjs
@@ -48,7 +49,7 @@ For an update, use the same arguments with `--upgrade`. Never deploy a developme
 
 ## Authentication and storage
 
-Browser login uses PHP password hashes, secure HttpOnly SameSite cookies, session rotation, CSRF/origin validation and server-side account ownership checks. Login and pairing attempts are rate limited. Changing the password invalidates other sessions. New accounts are provisioned by the server owner; public self-registration is not enabled.
+Browser login uses PHP password hashes, secure HttpOnly SameSite cookies, session rotation, CSRF/origin validation and server-side account ownership checks. Login and pairing attempts are rate limited. Changing the password invalidates other sessions. Users can create an account from the portal login page without administrator intervention. New accounts remain pending until the email link is confirmed. Password recovery uses a one-use 30-minute email link, requires a new password and invalidates existing sessions; it never signs the user in automatically. Account passwords require at least 15 characters. Existing installation credentials remain valid.
 
 Each app receives its own random, revocable device key. The key stays out of the web UI, addresses and logs, and is stored with Windows DPAPI or private Linux/Android storage. Configurations in the delivery queue use AES-256-GCM encryption. After acknowledgement, cancellation or expiry (30 days), the portal removes their credential payloads. Its history keeps only names, type and status. Device removal deletes its queue and history.
 
@@ -57,3 +58,26 @@ Imports and delivery receipts commit in one local database transaction. If an ac
 ## Verification
 
 `python -m unittest discover -s tests -p test_portal.py -v` runs real PHP HTTP checks with temporary accounts and loopback storage. The browser fixtures cover login, pairing, both subscription forms, pending status, cancellation, revocation and phone-sized layouts. Rust tests cover address validation, incoming subscription validation and idempotent imports.
+
+## Self-service accounts and administration
+
+The installation owner becomes the administrator during the non-destructive schema migration. Signing up or creating an account through the API always creates a regular user; client-supplied role, status and verification fields cannot grant privileges. The administrator opens **Administrează conturile** to add accounts, suspend them temporarily, block them, reactivate them or confirm permanent deletion. Sensitive actions require the current administrator password. The administrator account cannot delete or disable itself.
+
+Suspension/blocking invalidates web sessions and prevents device delivery without changing local playback or offline files. Timed suspensions expire automatically; an unverified email remains unverified. Password recovery cannot bypass suspension or blocking. Account deletion cascades to its portal device associations, queued commands, saved lines and email tokens. Administrator listings never expose playlist credentials or password hashes.
+
+SMTP credentials belong only in `mail.json` inside the existing private data directory, outside every public root. Example (replace the empty password privately, never in Git):
+
+```json
+{
+  "host": "mail.example.com",
+  "port": 465,
+  "security": "ssl",
+  "username": "notifications@example.com",
+  "password": "",
+  "from": "notifications@example.com"
+}
+```
+
+Port 465 uses implicit TLS (`ssl`); port 587 uses mandatory STARTTLS (`tls`). Certificate/hostname checks remain enabled. The packaged PHPMailer dependency is fixed in `portal/composer.lock`; production does not need Composer. SMTP settings and failures are not returned to public callers. If PHP `mail()` is available, `install.php --mail-from=notifications@example.com` can alternatively configure the native transport. Native mail must not be assumed available on shared hosting. No public registration is activated without a configured transport.
+
+Verification links expire after 24 hours. **Retrimite confirmarea** issues a replacement; **Am uitat parola** requests password recovery. Tokens are random, hashed in SQLite, single-use, and delivered in URL fragments that the browser removes before submitting them. Login, signup, mail requests and token attempts are rate limited. Responses for recovery and duplicate signup do not disclose which accounts exist. Test mail is written only to a private fixture folder when development is explicitly restricted to loopback; public deployments never use that fallback.

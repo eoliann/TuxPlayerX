@@ -9,6 +9,7 @@ const executable = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome
 const expiry = process.argv.includes('--expiry');
 const mobile = process.argv.includes('--mobile');
 const portal = process.argv.includes('--portal');
+const accounts = process.argv.includes('--accounts');
 const remote = process.argv.includes('--remote');
 const chrome = spawn(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
 let socket;
@@ -45,7 +46,7 @@ try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   await send('Emulation.setDeviceMetricsOverride', { width: mobile ? 390 : 1440, height: 900, deviceScaleFactor: 1, mobile }, sessionId);
-  await send('Page.navigate', { url: `http://127.0.0.1:3000/tests/${portal ? 'portal' : remote ? 'remote' : mobile ? 'mobile-vod' : expiry ? 'expiry' : 'subtitles'}.html` }, sessionId);
+  await send('Page.navigate', { url: `http://127.0.0.1:3000/tests/${accounts ? 'accounts' : portal ? 'portal' : remote ? 'remote' : mobile ? 'mobile-vod' : expiry ? 'expiry' : 'subtitles'}.html` }, sessionId);
   let result;
   for (let i = 0; i < 90; i++) {
     await new Promise(resolve => setTimeout(resolve, 500));

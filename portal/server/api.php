@@ -114,6 +114,7 @@ try {
     $key = base64_decode($config['encryptionKey'], true);
     if ($key === false || strlen($key) !== 32) throw new RuntimeException('Invalid encryption key');
     require_once __DIR__ . '/checker.php';
+    require_once __DIR__ . '/accounts.php';
     $ip = hash_hmac('sha256', $_SERVER['REMOTE_ADDR'] ?? 'unknown', $key);
     $route = $_GET['route'] ?? '';
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
@@ -125,6 +126,7 @@ try {
 
     // Maintenance contains no remote addresses or tokens and bounds pending credential retention.
     query($db, 'DELETE FROM limits WHERE expires_at < ?', [time() - 86400]);
+    query($db,'DELETE FROM account_tokens WHERE expires_at<?',[time()]);
     query($db, 'DELETE FROM devices WHERE owner_id IS NULL AND expires_at < ?', [time() - 86400]);
     query($db, "UPDATE commands SET status='expired',cipher=NULL WHERE action='add' AND status='pending' AND created_at < ?", [time() - 30 * 86400]);
 
@@ -154,6 +156,8 @@ try {
             if ($route === 'device/poll') reply(['paired' => false, 'owner' => null, 'commands' => []]);
             reject('Dispozitivul nu este asociat.', 403);
         }
+        $account=account_current($db,(int)$device['owner_id']);
+        if(!$account||$account['status']!=='active')reject('Contul nu este activ. Contactează administratorul.',403);
         if ($route === 'device/poll') {
             $protocol = ($body['protocol'] ?? 1) === 2 ? 2 : 1;
             query($db, 'UPDATE devices SET last_seen=?,protocol=? WHERE id=?', [time(), $protocol, $device['id']]);
@@ -203,26 +207,30 @@ try {
     }
     if ($route === 'session' && $method === 'GET') {
         if (isset($_SESSION['user'])) {
-            $version = query($db, 'SELECT session_version FROM users WHERE id=?', [$_SESSION['user']['id']])->fetchColumn();
-            if ($version === false || (int) $version !== ($_SESSION['version'] ?? -1)) { $_SESSION = ['csrf' => token(), 'lastSeen' => time()]; session_regenerate_id(true); }
+            $account=account_current($db,(int)$_SESSION['user']['id']);
+            if (!$account || $account['status']!=='active' || (int)$account['session_version']!==($_SESSION['version']??-1)) { $_SESSION = ['csrf' => token(), 'lastSeen' => time()]; session_regenerate_id(true); }
+            else $_SESSION['user']=account_public($account);
         }
         reply(['user' => $_SESSION['user'] ?? null, 'csrf' => $_SESSION['csrf']]);
     }
+    account_anonymous_routes($db,$config,$route,$method,$body,$ip,$key);
     if ($route === 'login' && $method === 'POST') {
         limit_requests($db, 'login:' . $ip, 15, 900);
         $username = bounded($body['username'] ?? '', 64); $password = $body['password'] ?? '';
         if (!is_string($password) || strlen($password) > 256) reject('Date de autentificare invalide.', 401);
-        $user = query($db, 'SELECT * FROM users WHERE username=?', [$username])->fetch();
+        $user = query($db, 'SELECT * FROM users WHERE username=? COLLATE NOCASE', [$username])->fetch();
+        if($user)$user=account_current($db,(int)$user['id']);
         // The fixed dummy hash prevents skipping the password work for unknown usernames.
         $valid = password_verify($password, $user['password_hash'] ?? '$2y$12$4TtjAYCck3NANL.ZN0UHcuO11wQTXwacm8ta7HxvCvP/yKroQYxpa');
-        if (!$user || !$valid) reject('Nume de utilizator sau parolă incorectă.', 401);
-        session_regenerate_id(true); $_SESSION['user'] = ['id' => $user['id'], 'username' => $user['username']]; $_SESSION['version'] = (int) $user['session_version']; $_SESSION['csrf'] = token();
+        if (!$user || !$valid || $user['status']!=='active') reject('Date incorecte sau cont neactivat, suspendat ori blocat.', 401);
+        session_regenerate_id(true); $_SESSION['user'] = account_public($user); $_SESSION['version'] = (int) $user['session_version']; $_SESSION['csrf'] = token();
         reply(['user' => $_SESSION['user'], 'csrf' => $_SESSION['csrf']]);
     }
     $user = $_SESSION['user'] ?? null;
     if (!$user) reject('Autentificare necesară.', 401);
-    $version = query($db, 'SELECT session_version FROM users WHERE id=?', [$user['id']])->fetchColumn();
-    if ($version === false || (int) $version !== ($_SESSION['version'] ?? -1)) { $_SESSION = []; reject('Sesiunea a expirat. Autentifică-te din nou.', 401); }
+    $account=account_current($db,(int)$user['id']);
+    if (!$account || $account['status']!=='active' || (int)$account['session_version']!==($_SESSION['version']??-1)) { $_SESSION = []; reject('Sesiunea a expirat. Autentifică-te din nou.', 401); }
+    account_admin_routes($db,$config,$route,$method,$body,$account);
     if ($route === 'logout' && $method === 'POST') { $_SESSION = []; session_regenerate_id(true); reply(['ok' => true]); }
     if ($route === 'password' && $method === 'POST') {
         limit_requests($db, 'password:' . $user['id'], 5, 900);
