@@ -67,11 +67,13 @@ jobs:
           import os
           from scripts.telegram_release import destinations
           expected = os.environ.get('EXPECTED_ALL_CHAT')
-          assert expected, 'Expected comparison destination is missing'
-          targets = destinations(os.environ, 'v2.1.2', selected='TG_CHATS', dry_run=True)
-          print('Requested all-release group already configured:', any(d.chat_id == expected and d.topic is None for d in targets))
-          print('Requested all-release group has a topic-specific route:', any(d.chat_id == expected and d.topic is not None for d in targets))
-          print('Existing all-release destination count:', len(targets))
+          if expected:
+              targets = destinations(os.environ, os.environ['RELEASE_TAG'], selected='TG_CHATS', dry_run=True)
+              print('Requested all-release group already configured:', any(d.chat_id == expected and d.topic is None for d in targets))
+              print('Requested all-release group has a topic-specific route:', any(d.chat_id == expected and d.topic is not None for d in targets))
+              print('Existing all-release destination count:', len(targets))
+          else:
+              print('No optional destination comparison requested; chat checks completed.')
           PY
 
       - name: Wait for the release packages
