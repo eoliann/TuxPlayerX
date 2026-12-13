@@ -6,6 +6,7 @@ import { cn, daysUntilExpiry, formatExpiry, maskMac } from '../core/utils';
 import { useBackHandler } from './useBackHandler';
 
 interface Props {
+  reloadToken?: number;
   onChanged: () => void;
   onStatus: (status: string) => void;
 }
@@ -21,7 +22,7 @@ const emptyForm: Subscription = {
   isDefault: false,
 };
 
-export function MobileSubscriptions({ onChanged, onStatus }: Props) {
+export function MobileSubscriptions({ onChanged, onStatus, reloadToken = 0 }: Props) {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [form, setForm] = useState<Subscription | null>(null);
   const [saving, setSaving] = useState(false);
@@ -38,7 +39,7 @@ export function MobileSubscriptions({ onChanged, onStatus }: Props) {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reloadToken]);
 
   const refreshInfo = async (sub: Subscription) => {
     if (sub.id == null) return;

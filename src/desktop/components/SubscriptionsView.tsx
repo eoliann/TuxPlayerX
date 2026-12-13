@@ -6,6 +6,7 @@ import { api, isTauriRuntime } from '../../core/api';
 import { cn, daysUntilExpiry, EXPIRY_WARNING_DAYS, formatConnections, formatExpiry, maskMac } from '../../core/utils';
 
 interface Props {
+  reloadToken?: number;
   onChanged: () => void;
   onStatus: (status: string) => void;
 }
@@ -21,7 +22,7 @@ const emptyForm: Subscription = {
   isDefault: false,
 };
 
-export function SubscriptionsView({ onChanged, onStatus }: Props) {
+export function SubscriptionsView({ onChanged, onStatus, reloadToken = 0 }: Props) {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [editing, setEditing] = useState<Subscription | null>(null);
   const [form, setForm] = useState<Subscription>(emptyForm);
@@ -34,7 +35,7 @@ export function SubscriptionsView({ onChanged, onStatus }: Props) {
 
   useEffect(() => {
     load().catch((err) => onStatus(String(err)));
-  }, []);
+  }, [reloadToken]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

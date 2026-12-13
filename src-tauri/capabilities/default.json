@@ -6,6 +6,10 @@
     "main"
   ],
   "permissions": [
+    "allow-remote-status",
+    "allow-remote-pair-start",
+    "allow-remote-sync",
+    "allow-remote-disconnect",
     "allow-download-list",
     "allow-download-start",
     "allow-download-cancel",

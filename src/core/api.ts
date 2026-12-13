@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { RemoteStatus } from './remote';
 import type { SubtitleFile, SubtitleStatus, SubtitleSearch, SubtitleContext } from './subtitles';
 import type { DownloadEntry, DownloadPlayback, DownloadRequest } from './downloads';
 import {
@@ -8,6 +9,10 @@ import {
 } from './types';
 
 export const api = {
+  remoteStatus: () => invoke<RemoteStatus>('remote_status'),
+  remotePairStart: (portalUrl: string, deviceName: string) => invoke<RemoteStatus>('remote_pair_start', { portalUrl, deviceName }),
+  remoteSync: () => invoke<number>('remote_sync'),
+  remoteDisconnect: () => invoke<void>('remote_disconnect'),
   downloadList: () => invoke<DownloadEntry[]>('download_list'),
   downloadStart: (request: DownloadRequest) => invoke<DownloadEntry>('download_start', { ...request }),
   downloadCancel: (id: string) => invoke<void>('download_cancel', { id }),

@@ -1,6 +1,10 @@
 /// Every app command, so each window gets only the commands its capability lists (security audit S6):
 /// the main window uses them all, the detached Picture-in-Picture window only `close_pip_window`.
 const COMMANDS: &[&str] = &[
+    "remote_status",
+    "remote_pair_start",
+    "remote_sync",
+    "remote_disconnect",
     "download_list",
     "download_start",
     "download_cancel",

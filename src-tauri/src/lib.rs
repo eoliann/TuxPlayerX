@@ -7,6 +7,7 @@ mod security;
 mod updates;
 mod subtitles;
 mod downloads;
+mod remote;
 mod xtream;
 
 use std::fs;
@@ -847,6 +848,8 @@ pub fn run() {
             app.manage(AppState { db: Mutex::new(db), external_player: Mutex::new(None), vlc_bridge: Mutex::new(None) });
             app.manage(subtitles::SubtitleService::default());
             app.manage(downloads::DownloadManager::default());
+            app.manage(remote::RemoteService::default());
+            remote::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -865,6 +868,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            remote::remote_status,
+            remote::remote_pair_start,
+            remote::remote_sync,
+            remote::remote_disconnect,
             downloads::download_list,
             downloads::download_start,
             downloads::download_cancel,

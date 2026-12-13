@@ -10,6 +10,7 @@ import { VodView } from './components/VodView';
 import { AppSettings, Subscription } from '../core/types';
 import { daysUntilExpiry, EXPIRY_WARNING_DAYS, formatExpiry } from '../core/utils';
 import { api } from '../core/api';
+import { useRemoteSubscriptions } from '../core/useRemoteSubscriptions';
 import { useUpdateCheck } from '../core/useUpdateCheck';
 import { UpdateInfo } from '../core/types';
 
@@ -39,6 +40,7 @@ function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('player');
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [reloadToken, setReloadToken] = useState(0);
+  useRemoteSubscriptions(() => setReloadToken(value => value + 1));
   const [status, setStatus] = useState('Ready.');
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   /** Bumped when movies/series start, so the live player releases the stream (providers limit connections). */
@@ -110,7 +112,7 @@ function App() {
       case 'vod':
         return <VodView reloadToken={reloadToken} onPlaybackStart={() => setLiveStopSignal((x) => x + 1)} onStatus={setStatus} />;
       case 'subscriptions':
-        return <SubscriptionsView onChanged={() => setReloadToken((x) => x + 1)} onStatus={setStatus} />;
+        return <SubscriptionsView reloadToken={reloadToken} onChanged={() => setReloadToken((x) => x + 1)} onStatus={setStatus} />;
       case 'settings':
         return <SettingsView settings={settings} onSettings={setSettings} onDataChanged={() => setReloadToken((x) => x + 1)} onStatus={setStatus} />;
       case 'about':

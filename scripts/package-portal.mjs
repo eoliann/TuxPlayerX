@@ -1,0 +1,10 @@
+import { mkdir, copyFile, cp } from 'node:fs/promises';
+import { resolve } from 'node:path';
+const target = resolve(process.argv[2] || 'portal/dist-package');
+await mkdir(resolve(target, 'public'), { recursive: true });
+await mkdir(resolve(target, 'private'), { recursive: true });
+await cp(resolve('portal/dist'), resolve(target, 'public'), { recursive: true });
+for (const file of ['api.php', '.htaccess']) await copyFile(resolve('portal/server', file), resolve(target, 'public', file));
+await copyFile(resolve('portal/server/schema.sql'), resolve(target, 'private/schema.sql'));
+await copyFile(resolve('portal/install.php'), resolve(target, 'install.php'));
+console.log(`Portal package prepared: ${target}`);
