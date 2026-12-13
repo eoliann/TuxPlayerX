@@ -47,7 +47,7 @@ export function MobileSubscriptions({ onChanged, onStatus, reloadToken = 0 }: Pr
     try {
       const info = await api.refreshSubscriptionInfo(sub.id);
       await load();
-      onStatus(`Info refreshed: ${info.status} · Expires: ${formatExpiry(info.expiresAt)}`);
+      onStatus(`Info refreshed: ${info.status} · Expires: ${formatExpiry(info.expiresAt ?? sub.expiresAt)}${info.message ? ` · ${info.message}` : ''}`);
       onChanged();
     } catch (error) { onStatus(String(error)); }
     finally { setRefreshing(null); }
