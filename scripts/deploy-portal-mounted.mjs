@@ -2,7 +2,7 @@
 // It refuses to overwrite an existing portal or site. Account credentials are written
 // only to the caller's private local output directory, never to stdout or Git.
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, writeFile, access, realpath, readdir, cp } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, access, realpath, readdir } from 'node:fs/promises';
 import { resolve, dirname, relative, join, isAbsolute, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const [publicArg, privateArg, outputArg, portalUrl] = process.argv.slice(2);
@@ -56,7 +56,10 @@ const oldRules = await exists(join(publicDir, '.htaccess')) ? await readFile(joi
 const pointerRelative = relative(dirname(publicDir), join(privateDir, 'config.php')).split(sep).join('/');
 if (pointerRelative.startsWith('../') || isAbsolute(pointerRelative)) throw new Error('Private directory must be under the mounted cPanel home');
 await writeFile(join(publicDir, '.portal-path.php'), '<?php\nreturn dirname(__DIR__) . ' + phpQuote('/' + pointerRelative) + ';\n');
-await cp(resolve('portal/vendor'),join(publicDir,'vendor'),{recursive:true});
+for (const name of ['src/Exception.php','src/PHPMailer.php','src/SMTP.php','LICENSE']) {
+  const destination=join(publicDir,'vendor/phpmailer/phpmailer',name);await mkdir(dirname(destination),{recursive:true});
+  await writeFile(destination,await readFile(resolve('portal/vendor/phpmailer/phpmailer',name)));
+}
 await writeFile(join(publicDir, 'api.php'), await readFile(resolve('portal/server/api.php')));
 await writeFile(join(publicDir, 'migrations.php'), await readFile(resolve('portal/server/migrations.php')));
 await writeFile(join(publicDir, 'checker.php'), await readFile(resolve('portal/server/checker.php')));

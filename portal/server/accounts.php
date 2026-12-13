@@ -40,7 +40,7 @@ function account_email_link(array $config,string $email,string $purpose,string $
     }
     if(!account_mail_ready($config))return false;
     if($smtp=account_smtp($config)){
-        require_once __DIR__.'/vendor/autoload.php';
+        foreach(['Exception.php','PHPMailer.php','SMTP.php'] as $file)require_once __DIR__.'/vendor/phpmailer/phpmailer/src/'.$file;
         try{
             $mailer=new \PHPMailer\PHPMailer\PHPMailer(true);$mailer->isSMTP();
             $mailer->Host=$smtp['host'];$mailer->Port=$smtp['port'];$mailer->SMTPAuth=true;$mailer->Username=$smtp['username'];$mailer->Password=$smtp['password'];

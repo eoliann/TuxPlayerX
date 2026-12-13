@@ -223,6 +223,57 @@ echo 'safe';
         self.assertEqual(result.returncode, 0, 'SMTP configuration validation must fail closed')
         self.assertEqual(result.stdout, b'safe')
 
+    def test_saved_line_edit_send_is_owned_deduplicated_and_replaces_previous_import(self):
+        owner, csrf = self.login(); other, other_csrf = self.login('other-user')
+        device = self.device(); self.pair(owner, csrf, device)
+        stranger = self.device(); self.pair(other, other_csrf, stranger)
+        sub = {'name': 'Saved source', 'type': 'm3u', 'url': 'https://1.1.1.1/original.m3u?password=PRIVATE_EDIT'}
+        line_id = self.call('line/save', {'subscription': sub}, owner, csrf)[1]['id']
+        self.assertEqual(self.call('line/details', {'id': line_id}, other, other_csrf)[0], 404)
+        self.assertEqual(self.call('line/update', {'id': line_id, 'subscription': sub}, other, other_csrf)[0], 404)
+        self.assertEqual(self.call('line/send', {'id': line_id, 'deviceId': stranger['deviceId']}, owner, csrf)[0], 404)
+        self.assertEqual(self.call('line/send', {'id': line_id, 'deviceId': stranger['deviceId']}, other, other_csrf)[0], 404)
+        self.assertEqual(self.call('line/details', {'id': line_id}, owner, csrf)[1]['subscription']['url'], sub['url'])
+        body = {'id': line_id, 'deviceId': device['deviceId']}
+        status, first = self.call('line/send', body, owner, csrf); self.assertEqual(status, 201)
+        self.assertTrue(self.call('line/send', body, owner, csrf)[1]['alreadySent'])
+        delivery = self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[1]['commands']
+        self.assertEqual(len(delivery), 1)
+        self.call('device/ack', {'id': first['id'], 'status': 'applied'}, key=device['deviceKey'])
+        edited = dict(sub, name='Changed source', url='https://1.1.1.1/changed.m3u?password=NEW_PRIVATE_EDIT')
+        self.assertEqual(self.call('line/update', {'id': line_id, 'subscription': edited}, owner, csrf)[0], 200)
+        self.assertEqual(self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[1]['commands'], [], 'Editing must not send automatically')
+        second = self.call('line/send', body, owner, csrf)[1]
+        self.assertNotEqual(first['id'], second['id'])
+        delivery = self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[1]['commands']
+        self.assertEqual([row['action'] for row in delivery], ['delete', 'add'])
+        self.assertEqual(delivery[0]['targetId'], first['id'])
+        self.assertEqual(delivery[1]['subscription']['url'], edited['url'])
+        self.assertTrue(self.call('line/send', body, owner, csrf)[1]['alreadySent'])
+        self.assertNotIn('NEW_PRIVATE_EDIT', json.dumps(self.call('lines', client=owner)[1]))
+        self.call('device/disconnect', {}, key=device['deviceKey']); self.call('device/disconnect', {}, key=stranger['deviceKey'])
+
+    def test_http_body_reader_finishes_with_content_length_and_decodes_gzip(self):
+        import threading
+        listener = socket.socket(); listener.bind(('127.0.0.1', 0)); listener.listen(1)
+        port = listener.getsockname()[1]
+        def server():
+            connection, _ = listener.accept()
+            with connection:
+                connection.sendall(b'hello')
+                # Keep the connection open: the reader must honor Content-Length instead of waiting for EOF.
+                time.sleep(2)
+            listener.close()
+        worker = threading.Thread(target=server); worker.start()
+        code = r'''
+require $argv[1];$socket=stream_socket_client('tcp://127.0.0.1:'.$argv[2]);stream_set_timeout($socket,1);$start=microtime(true);$r=line_read_body($socket,['content-length'=>'5'],microtime(true)+1);if($r['body']!=='hello'||microtime(true)-$start>.8)throw new Exception('reader waited for EOF');fclose($socket);
+$text="#EXTM3U\n#EXTINF:-1,Fixture\nhttps://media.invalid/not-opened.ts\n";$compressed=gzencode($text);$stream=fopen('php://temp','w+');fwrite($stream,$compressed);rewind($stream);$r=line_read_body($stream,['content-length'=>(string)strlen($compressed),'content-encoding'=>'gzip'],microtime(true)+1);if($r['body']!==$text)throw new Exception('gzip decode failed');fclose($stream);echo 'safe';
+'''
+        result = subprocess.run([PHP, '-r', code, str(ROOT / 'portal/server/checker.php'), str(port)], capture_output=True)
+        worker.join(timeout=3)
+        self.assertEqual(result.returncode, 0, 'HTTP reader must finish at Content-Length and decode bounded gzip')
+        self.assertEqual(result.stdout, b'safe')
+
     def test_account_device_delivery_and_isolation(self):
         client, csrf = self.login()
         other, other_csrf = self.login('other-user')
@@ -371,7 +422,7 @@ echo 'safe';
         self.assertEqual(result.returncode, 0, 'Existing database migration must succeed')
         db = sqlite3.connect(db_path)
         self.addCleanup(db.close)
-        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 5)
+        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 6)
         self.assertEqual(db.execute('select username,password_hash,role,status from users').fetchone(), ('existing', 'fixture-hash', 'admin', 'active'))
         self.assertTrue((folder / 'portal-before-accounts.sqlite3').is_file())
         self.assertEqual(db.execute('select owner_id,protocol from devices').fetchone(), (1, 1))
