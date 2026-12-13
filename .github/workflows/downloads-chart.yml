@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: downloads-chart-data
+  cancel-in-progress: false
+
 jobs:
   chart:
     runs-on: ubuntu-latest
