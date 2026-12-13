@@ -21,7 +21,7 @@ function copy_public(string $from, string $to): void {
 
 try {
     if (version_compare(PHP_VERSION, '8.1.0', '<') || !extension_loaded('sqlite3') || !extension_loaded('openssl')) install_error('Sunt necesare PHP 8.1+, sqlite3 și openssl.');
-    $options = getopt('', ['url:', 'target:', 'data:', 'username:', 'upgrade', 'development']);
+    $options = getopt('', ['url:', 'target:', 'data:', 'username:', 'mail-from:', 'upgrade', 'development']);
     $url = rtrim($options['url'] ?? '', '/'); $parts = parse_url($url);
     $dev = isset($options['development']) && $parts && in_array($parts['host'] ?? '', ['localhost', '127.0.0.1'], true);
     if (!$parts || !isset($parts['host']) || (($parts['scheme'] ?? '') !== 'https' && !$dev) || isset($parts['query']) || isset($parts['fragment']) || isset($parts['user'])) install_error('Folosește --url=https://tpx.adymedia.ro');
@@ -53,6 +53,11 @@ try {
         $config = ['baseUrl' => $url, 'dataDir' => $data, 'encryptionKey' => base64_encode(random_bytes(32)), 'development' => $dev];
     }
     $sessions = $data . '/sessions';
+    if(isset($options['mail-from'])){
+        if(!filter_var($options['mail-from'],FILTER_VALIDATE_EMAIL))install_error('Adresa --mail-from nu este validă.');
+        $config['mailFrom']=$options['mail-from'];
+        if(isset($options['upgrade'])){file_put_contents($configPath,"<?php\nreturn ".var_export($config,true).";\n",LOCK_EX);chmod($configPath,0600);}
+    }
     if (!is_dir($sessions)) mkdir($sessions, 0700);
     $db = new SQLite3($data . '/portal.sqlite3'); $db->enableExceptions(true); $db->busyTimeout(5000);
     $db->exec(file_get_contents(__DIR__ . '/private/schema.sql'));
@@ -64,7 +69,7 @@ try {
         if (!preg_match('/^[a-zA-Z0-9._-]{3,64}$/D', $username)) install_error('Numele utilizatorului trebuie să aibă 3–64 de litere/cifre sau caractere ._-');
         $password = getenv('TUX_PORTAL_INITIAL_PASSWORD') ?: bin2hex(random_bytes(12));
         if (strlen($password) < 12 || strlen($password) > 72) install_error('Parola inițială trebuie să aibă 12–72 de octeți.');
-        $stmt = $db->prepare('INSERT INTO users(username,password_hash) VALUES(?,?)');
+        $stmt = $db->prepare("INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,'admin'," . time() . ")");
         $stmt->bindValue(1, $username, SQLITE3_TEXT); $stmt->bindValue(2, password_hash($password, PASSWORD_DEFAULT), SQLITE3_TEXT); $stmt->execute();
         $file = fopen($configPath, 'x'); if (!$file) install_error('Nu pot crea configurația privată.');
         fwrite($file, "<?php\nreturn " . var_export($config, true) . ";\n"); fclose($file); chmod($configPath, 0600);

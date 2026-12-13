@@ -18,6 +18,9 @@ window.fetch = async (input, init) => {
   if (route === 'lines') return response({ lines: state.lines, legacyCount: 0 });
   if (route === 'line/save') { const sub=body.subscription; state.lines.unshift({id:'independent',name:sub.name,kind:sub.type});return response({id:'independent'},201); }
   if (route === 'line/check') { if(state.hangNext){state.hangNext=false;return new Promise((_resolve,reject)=>init!.signal!.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));} const line=state.lines.find(item=>item.id===body.id)!;line.healthStatus='checking';await wait(800);line.healthStatus=line.kind==='mac'?'unavailable':'functional';line.healthCheckedAt=Date.now()/1000;line.healthChannelCount=3;return response({health:{status:line.healthStatus,channelCount:3}}); }
+  if (route === 'line/details') {const line=state.lines.find(item=>item.id===body.id)!;return response({subscription:{name:line.name,type:line.kind,url:'https://example.test/original.m3u',portalUrl:'',macAddress:'',isDefault:false}});}
+  if (route === 'line/update') {const line=state.lines.find(item=>item.id===body.id)!;line.name=body.subscription.name;line.kind=body.subscription.type;line.healthStatus=undefined;return response({ok:true});}
+  if (route === 'line/send') return response({id:'catalogue-delivery',alreadySent:false});
   if (route === 'line/remove') {state.lines=state.lines.filter(item=>item.id!==body.id);return response({ok:true});}
   if (route === 'commands') return response({ commands: state.commands.filter(item=>!['delete_pending','deleted'].includes(item.status)), pendingDeletions: state.commands.filter(item=>item.status==='delete_pending').length });
   if (route === 'pair') { state.devices = [{ id: 'a'.repeat(32), name: 'Living room TV', platform: 'android', lastSeen: Date.now() / 1000 }]; return response({ ok: true }); }
@@ -87,6 +90,16 @@ async function run() {
   value(document.querySelector('input[placeholder="00:1A:79:12:34:56"]')!, '00:1a:79:00:00:01'); await wait(40); await click('Trimite către Living room TV');
   assert((calls.filter(item => item.route === 'queue').at(-1)!.body.subscription as { macAddress: string }).macAddress === '00:1A:79:00:00:01', 'Portal and provider MAC are submitted together');
   await until(()=>button('Verifică acum'),'catalogue receives sent lines');
+  const savedRow=Array.from(document.querySelectorAll('.line-catalog article')).find(row=>row.textContent?.includes('My M3U'))!;
+  Array.from(savedRow.querySelectorAll('button')).find(item=>item.textContent==='Editează')!.click();
+  await until(()=>document.querySelector('[aria-label="Link M3U pentru verificare"]'),'owned source editor');
+  value(document.querySelector('[aria-label="Link M3U pentru verificare"]')!,'https://example.test/changed.m3u');await wait(40);await click('Salvează modificările');
+  assert(calls.some(item=>item.route==='line/update'&&(item.body.subscription as {url:string}).url==='https://example.test/changed.m3u'),'Saved lines can be edited without sending automatically');
+  const sendRow=Array.from(document.querySelectorAll('.line-catalog article')).find(row=>row.textContent?.includes('My M3U'))!;
+  Array.from(sendRow.querySelectorAll('button')).find(item=>item.textContent==='Trimite către dispozitiv')!.click();await wait(100);await click('Trimite linia salvată');
+  const savedSend=calls.find(item=>item.route==='line/send')!;
+  assert(savedSend.body.deviceId==='a'.repeat(32)&&!savedSend.body.subscription&&document.body.textContent?.includes('Linie trimisă'),'Stored line is sent by identifier only to the selected paired device');
+
   await click('Verifică acum');
   await until(()=>document.body.textContent?.includes('Indisponibilă la verificare'),'automatic first result');
   assert(!document.querySelector('.line-catalog article:last-of-type')?.textContent?.includes('Funcțională'),'Checking one line does not start another line');

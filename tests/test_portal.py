@@ -102,6 +102,178 @@ class PortalIntegration(unittest.TestCase):
         status, _ = self.call('pair', {'code': device['pairCode']}, client, csrf)
         self.assertEqual(status, 200)
 
+    def register_fixture(self, prefix='member'):
+        name = prefix + secrets.token_hex(4)
+        email = name + '@example.test'
+        client = self.client()
+        _, session = self.call('session', client=client)
+        body = {'username': name, 'email': email, 'password': self.password, 'role': 'admin', 'status': 'active', 'emailVerified': True}
+        status, _ = self.call('register', body, client, session['csrf'])
+        self.assertEqual(status, 200)
+        return name, email, client, session['csrf']
+
+    def email_token(self, email, purpose):
+        messages = [json.loads(path.read_text()) for path in sorted((self.data / 'test-mail').glob('*.json'), key=lambda item: item.stat().st_mtime_ns)]
+        message = next(row for row in reversed(messages) if row['to'] == email and row['purpose'] == purpose)
+        return message['link'].split('#', 1)[1].split('=', 1)[1]
+
+    def verified_fixture(self):
+        name, email, client, csrf = self.register_fixture()
+        self.assertEqual(self.call('verify-email', {'token': self.email_token(email, 'verify')}, client, csrf)[0], 200)
+        client, csrf = self.login(name)
+        return name, email, client, csrf
+
+    def test_public_registration_requires_email_and_cannot_grant_admin(self):
+        name, email, client, csrf = self.register_fixture()
+        row = self.db.execute('select id,role,status,email_verified from users where username=?', (name,)).fetchone()
+        self.assertEqual(row[1:], ('user', 'pending', 0))
+        self.assertEqual(self.call('login', {'username': name, 'password': self.password}, client, csrf)[0], 401)
+        self.assertEqual(self.call('queue', {'deviceId': '0' * 32}, client, csrf)[0], 401)
+        raw = self.email_token(email, 'verify')
+        self.assertEqual(len(raw), 64)
+        self.assertNotEqual(self.db.execute('select token_hash from account_tokens where user_id=?', (row[0],)).fetchone()[0], raw)
+        self.assertEqual(self.call('verify-email', {'token': raw}, client, csrf)[0], 200)
+        self.assertEqual(self.call('verify-email', {'token': raw}, client, csrf)[0], 400)
+        client, csrf = self.login(name)
+        self.assertEqual(self.call('session', client=client)[1]['user']['role'], 'user')
+        for route in ['admin/users', 'admin/status', 'admin/delete', 'admin/create']:
+            self.assertEqual(self.call(route, None if route == 'admin/users' else {'id': 1, 'role': 'admin', 'adminPassword': self.password}, client, csrf)[0], 403)
+        self.assertEqual(self.call('register', {'username': name.upper(), 'email': email, 'password': self.password}, client, csrf)[0], 200)
+        self.assertEqual(self.db.execute('select count(*) from users where lower(username)=?', (name,)).fetchone()[0], 1)
+
+    def test_password_recovery_is_single_use_expires_and_revokes_sessions(self):
+        name, email, client, csrf = self.verified_fixture()
+        other = self.client(); _, anon = self.call('session', client=other)
+        known = self.call('forgot-password', {'email': email}, other, anon['csrf'])
+        unknown = self.call('forgot-password', {'email': 'unknown@example.test'}, other, anon['csrf'])
+        self.assertEqual(known, unknown)
+        raw = self.email_token(email, 'reset')
+        self.assertNotIn(raw, json.dumps(known))
+        new_password = secrets.token_hex(14)
+        self.assertEqual(self.call('reset-password', {'token': raw, 'password': new_password}, other, anon['csrf'])[0], 200)
+        self.assertEqual(self.call('devices', client=client)[0], 401)
+        _, fresh = self.call('session', client=other)
+        self.assertEqual(self.call('reset-password', {'token': raw, 'password': new_password}, other, fresh['csrf'])[0], 400)
+        self.assertEqual(self.call('login', {'username': name, 'password': self.password}, other, fresh['csrf'])[0], 401)
+        status, logged = self.call('login', {'username': name, 'password': new_password}, other, fresh['csrf'])
+        self.assertEqual(status, 200)
+        self.call('forgot-password', {'email': email}, other, logged['csrf'])
+        expired = self.email_token(email, 'reset')
+        self.db.execute("update account_tokens set expires_at=0 where user_id=(select id from users where username=?)", (name,)); self.db.commit()
+        self.assertEqual(self.call('reset-password', {'token': expired, 'password': self.password}, other, logged['csrf'])[0], 400)
+
+    def test_admin_controls_revoke_sessions_and_device_sync_and_cascade_delete(self):
+        name, email, member, member_csrf = self.verified_fixture()
+        admin, csrf = self.login()
+        user_id = self.db.execute('select id from users where username=?', (name,)).fetchone()[0]
+        device = self.device(); self.pair(member, member_csrf, device)
+        sub = {'name': 'Private member source', 'type': 'm3u', 'url': 'https://example.test/get.php?password=PRIVATE_MEMBER'}
+        self.call('queue', {'deviceId': device['deviceId'], 'subscription': sub}, member, member_csrf)
+        details = self.call('admin/users', client=admin)[1]
+        self.assertNotIn('password_hash', json.dumps(details)); self.assertNotIn('PRIVATE_MEMBER', json.dumps(details))
+        body = {'id': user_id, 'status': 'suspended', 'suspendedUntil': int(time.time()) + 3600, 'adminPassword': self.password}
+        self.assertEqual(self.call('admin/status', dict(body, adminPassword='wrong'), admin, csrf)[0], 403)
+        self.assertEqual(self.call('admin/status', body, admin, csrf)[0], 200)
+        self.assertEqual(self.call('devices', client=member)[0], 401)
+        self.assertEqual(self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[0], 403)
+        self.db.execute('update users set suspended_until=? where id=?', (int(time.time()) - 1, user_id)); self.db.commit()
+        member, member_csrf = self.login(name)
+        self.assertEqual(self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[0], 200)
+        self.assertEqual(self.call('admin/status', dict(body, status='blocked', suspendedUntil=None), admin, csrf)[0], 200)
+        messages_before = len(list((self.data / 'test-mail').glob('*.json')))
+        self.call('forgot-password', {'email': email}, member, member_csrf)
+        self.assertEqual(len(list((self.data / 'test-mail').glob('*.json'))), messages_before, 'Recovery must not reactivate a blocked account')
+        self.assertEqual(self.call('devices', client=member)[0], 401)
+        self.assertEqual(self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[0], 403)
+        self.assertEqual(self.call('admin/delete', {'id': 1, 'adminPassword': self.password}, admin, csrf)[0], 409)
+        self.assertEqual(self.call('admin/status', dict(body, status='active', suspendedUntil=None), admin, csrf)[0], 200)
+        self.assertEqual(self.call('admin/delete', {'id': user_id, 'adminPassword': self.password}, admin, csrf)[0], 200)
+        self.assertEqual(self.db.execute('select count(*) from devices where id=?', (device['deviceId'],)).fetchone()[0], 0)
+        self.assertEqual(self.db.execute('select count(*) from lines where owner_id=?', (user_id,)).fetchone()[0], 0)
+        self.assertEqual(self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[0], 401)
+
+    def test_admin_created_accounts_still_require_email_and_csrf(self):
+        admin, csrf = self.login()
+        name = 'created' + secrets.token_hex(4); email = name + '@example.test'
+        body = {'username': name, 'email': email, 'password': self.password, 'adminPassword': self.password, 'role': 'admin'}
+        self.assertEqual(self.call('admin/create', body, admin)[0], 403)
+        self.assertEqual(self.call('admin/create', body, admin, csrf, origin='https://attacker.invalid')[0], 403)
+        status, created = self.call('admin/create', body, admin, csrf)
+        self.assertEqual(status, 201)
+        self.assertEqual(self.db.execute('select role,status from users where id=?', (created['id'],)).fetchone(), ('user', 'pending'))
+        self.call('admin/status', {'id': created['id'], 'status': 'suspended', 'suspendedUntil': int(time.time()) + 3600, 'adminPassword': self.password}, admin, csrf)
+        self.db.execute('update users set suspended_until=0 where id=?', (created['id'],)); self.db.commit()
+        guest = self.client(); _, guest_session = self.call('session', client=guest)
+        self.assertEqual(self.call('login', {'username': name, 'password': self.password}, guest, guest_session['csrf'])[0], 401)
+        self.assertEqual(self.db.execute('select status,email_verified from users where id=?', (created['id'],)).fetchone(), ('pending', 0), 'Suspension expiry must not skip email confirmation')
+        _, anon = self.call('session')
+        self.assertEqual(self.call('register', body)[0], 403)
+        self.assertEqual(self.call('register', dict(body, username='bad name'), csrf=anon['csrf'])[0], 403)
+
+    def test_smtp_configuration_requires_private_authenticated_tls_settings(self):
+        folder = self.work / 'smtp-check'; folder.mkdir()
+        code = r'''
+require $argv[1];$config=['dataDir'=>$argv[2],'baseUrl'=>'https://example.test'];$path=$argv[2].'/mail.json';
+$settings=['host'=>'mail.example.test','port'=>465,'security'=>'ssl','username'=>'sender@example.test','password'=>'PRIVATE_TEST_PASSWORD','from'=>'sender@example.test'];
+file_put_contents($path,json_encode($settings));if(account_smtp($config)!==$settings)throw new Exception('valid private SMTP configuration rejected');
+foreach([['port'=>25],['security'=>'plain'],['host'=>"mail.example.test;ssl://attacker.test"],['password'=>''],['username'=>"sender@example.test\r\nBcc: other@example.test"]] as $change){file_put_contents($path,json_encode(array_replace($settings,$change)));if(account_smtp($config)!==null)throw new Exception('unsafe SMTP setting accepted');}
+echo 'safe';
+'''
+        result = subprocess.run([PHP, '-r', code, str(ROOT / 'portal/server/accounts.php'), str(folder)], capture_output=True)
+        self.assertEqual(result.returncode, 0, 'SMTP configuration validation must fail closed')
+        self.assertEqual(result.stdout, b'safe')
+
+    def test_saved_line_edit_send_is_owned_deduplicated_and_replaces_previous_import(self):
+        owner, csrf = self.login(); other, other_csrf = self.login('other-user')
+        device = self.device(); self.pair(owner, csrf, device)
+        stranger = self.device(); self.pair(other, other_csrf, stranger)
+        sub = {'name': 'Saved source', 'type': 'm3u', 'url': 'https://1.1.1.1/original.m3u?password=PRIVATE_EDIT'}
+        line_id = self.call('line/save', {'subscription': sub}, owner, csrf)[1]['id']
+        self.assertEqual(self.call('line/details', {'id': line_id}, other, other_csrf)[0], 404)
+        self.assertEqual(self.call('line/update', {'id': line_id, 'subscription': sub}, other, other_csrf)[0], 404)
+        self.assertEqual(self.call('line/send', {'id': line_id, 'deviceId': stranger['deviceId']}, owner, csrf)[0], 404)
+        self.assertEqual(self.call('line/send', {'id': line_id, 'deviceId': stranger['deviceId']}, other, other_csrf)[0], 404)
+        self.assertEqual(self.call('line/details', {'id': line_id}, owner, csrf)[1]['subscription']['url'], sub['url'])
+        body = {'id': line_id, 'deviceId': device['deviceId']}
+        status, first = self.call('line/send', body, owner, csrf); self.assertEqual(status, 201)
+        self.assertTrue(self.call('line/send', body, owner, csrf)[1]['alreadySent'])
+        delivery = self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[1]['commands']
+        self.assertEqual(len(delivery), 1)
+        self.call('device/ack', {'id': first['id'], 'status': 'applied'}, key=device['deviceKey'])
+        edited = dict(sub, name='Changed source', url='https://1.1.1.1/changed.m3u?password=NEW_PRIVATE_EDIT')
+        self.assertEqual(self.call('line/update', {'id': line_id, 'subscription': edited}, owner, csrf)[0], 200)
+        self.assertEqual(self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[1]['commands'], [], 'Editing must not send automatically')
+        second = self.call('line/send', body, owner, csrf)[1]
+        self.assertNotEqual(first['id'], second['id'])
+        delivery = self.call('device/poll', {'protocol': 2}, key=device['deviceKey'])[1]['commands']
+        self.assertEqual([row['action'] for row in delivery], ['delete', 'add'])
+        self.assertEqual(delivery[0]['targetId'], first['id'])
+        self.assertEqual(delivery[1]['subscription']['url'], edited['url'])
+        self.assertTrue(self.call('line/send', body, owner, csrf)[1]['alreadySent'])
+        self.assertNotIn('NEW_PRIVATE_EDIT', json.dumps(self.call('lines', client=owner)[1]))
+        self.call('device/disconnect', {}, key=device['deviceKey']); self.call('device/disconnect', {}, key=stranger['deviceKey'])
+
+    def test_http_body_reader_finishes_with_content_length_and_decodes_gzip(self):
+        import threading
+        listener = socket.socket(); listener.bind(('127.0.0.1', 0)); listener.listen(1)
+        port = listener.getsockname()[1]
+        def server():
+            connection, _ = listener.accept()
+            with connection:
+                connection.sendall(b'hello')
+                # Keep the connection open: the reader must honor Content-Length instead of waiting for EOF.
+                time.sleep(2)
+            listener.close()
+        worker = threading.Thread(target=server); worker.start()
+        code = r'''
+require $argv[1];$socket=stream_socket_client('tcp://127.0.0.1:'.$argv[2]);stream_set_timeout($socket,1);$start=microtime(true);$r=line_read_body($socket,['content-length'=>'5'],microtime(true)+1);if($r['body']!=='hello'||microtime(true)-$start>.8)throw new Exception('reader waited for EOF');fclose($socket);
+$text="#EXTM3U\n#EXTINF:-1,Fixture\nhttps://media.invalid/not-opened.ts\n";$compressed=gzencode($text);$stream=fopen('php://temp','w+');fwrite($stream,$compressed);rewind($stream);$r=line_read_body($stream,['content-length'=>(string)strlen($compressed),'content-encoding'=>'gzip'],microtime(true)+1);if($r['body']!==$text)throw new Exception('gzip decode failed');fclose($stream);echo 'safe';
+'''
+        result = subprocess.run([PHP, '-r', code, str(ROOT / 'portal/server/checker.php'), str(port)], capture_output=True)
+        worker.join(timeout=3)
+        self.assertEqual(result.returncode, 0, 'HTTP reader must finish at Content-Length and decode bounded gzip')
+        self.assertEqual(result.stdout, b'safe')
+
     def test_account_device_delivery_and_isolation(self):
         client, csrf = self.login()
         other, other_csrf = self.login('other-user')
@@ -249,8 +421,10 @@ class PortalIntegration(unittest.TestCase):
         result = subprocess.run([PHP, '-r', code, str(ROOT / 'portal/server/migrations.php'), str(db_path), str(folder)], capture_output=True)
         self.assertEqual(result.returncode, 0, 'Existing database migration must succeed')
         db = sqlite3.connect(db_path)
-        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 4)
-        self.assertEqual(db.execute('select username,password_hash from users').fetchone(), ('existing', 'fixture-hash'))
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 6)
+        self.assertEqual(db.execute('select username,password_hash,role,status from users').fetchone(), ('existing', 'fixture-hash', 'admin', 'active'))
+        self.assertTrue((folder / 'portal-before-accounts.sqlite3').is_file())
         self.assertEqual(db.execute('select owner_id,protocol from devices').fetchone(), (1, 1))
         self.assertEqual(db.execute('select cipher,action,target_id from commands').fetchone(), ('fixture-cipher', 'add', None))
         db.close()
@@ -342,6 +516,10 @@ echo 'safe';
         self.assertEqual((target / 'index.html').read_text(), 'KEEP EXISTING WEBSITE')
 
     def test_password_change_invalidates_other_sessions(self):
+        old_hash = self.db.execute("select password_hash from users where username='admin'").fetchone()[0]
+        def restore_admin_password():
+            self.db.execute("update users set password_hash=? where username='admin'", (old_hash,)); self.db.commit()
+        self.addCleanup(restore_admin_password)
         client, csrf = self.login()
         other_session, other_csrf = self.login()
         next_password = secrets.token_hex(12)

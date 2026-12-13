@@ -18,7 +18,7 @@ const privateDir = join(dirname(publicDir), privateRelative);
 const within = (child, parent) => { const part = relative(parent, child); return part === '' || (!part.startsWith('..' + sep) && part !== '..' && !isAbsolute(part)); };
 if (within(privateDir, publicDir) || within(privateDir, join(dirname(publicDir), 'public_html'))) throw new Error('Private data must be outside web roots');
 const exists = async path => { try { await access(path); return true; } catch { return false; } };
-for (const name of ['index.html', 'api.php', 'migrations.php', 'checker.php', '.portal-path.php', 'assets']) if (await exists(join(publicDir, name))) throw new Error('Target already contains website files; no files were overwritten');
+for (const name of ['index.html', 'api.php', 'migrations.php', 'checker.php', 'accounts.php', 'vendor', '.portal-path.php', 'assets']) if (await exists(join(publicDir, name))) throw new Error('Target already contains website files; no files were overwritten');
 const resume = process.argv.includes('--resume');
 if (await exists(privateDir) && !resume) throw new Error('Private target already exists; refusing to replace credentials or data');
 const output = resolve(outputArg); await mkdir(output, { recursive: true });
@@ -56,9 +56,14 @@ const oldRules = await exists(join(publicDir, '.htaccess')) ? await readFile(joi
 const pointerRelative = relative(dirname(publicDir), join(privateDir, 'config.php')).split(sep).join('/');
 if (pointerRelative.startsWith('../') || isAbsolute(pointerRelative)) throw new Error('Private directory must be under the mounted cPanel home');
 await writeFile(join(publicDir, '.portal-path.php'), '<?php\nreturn dirname(__DIR__) . ' + phpQuote('/' + pointerRelative) + ';\n');
+for (const name of ['src/Exception.php','src/PHPMailer.php','src/SMTP.php','LICENSE']) {
+  const destination=join(publicDir,'vendor/phpmailer/phpmailer',name);await mkdir(dirname(destination),{recursive:true});
+  await writeFile(destination,await readFile(resolve('portal/vendor/phpmailer/phpmailer',name)));
+}
 await writeFile(join(publicDir, 'api.php'), await readFile(resolve('portal/server/api.php')));
 await writeFile(join(publicDir, 'migrations.php'), await readFile(resolve('portal/server/migrations.php')));
 await writeFile(join(publicDir, 'checker.php'), await readFile(resolve('portal/server/checker.php')));
+await writeFile(join(publicDir, 'accounts.php'), await readFile(resolve('portal/server/accounts.php')));
 const assets = resolve('portal/dist/assets'); await mkdir(join(publicDir, 'assets'));
 for (const entry of await readdir(assets, { withFileTypes: true })) {
   if (!entry.isFile()) throw new Error('Unexpected non-file asset');

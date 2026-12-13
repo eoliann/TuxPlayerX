@@ -26,7 +26,7 @@ if (!session.headers.get('cache-control')?.includes('no-store')) throw new Error
 if (process.argv.includes('--require-hsts') && !session.headers.get('strict-transport-security')?.includes('max-age=')) throw new Error('HSTS header missing');
 const nonce = session.data.csrf;
 const body = { deviceId: '0'.repeat(32), id: '0'.repeat(32), code: 'ABCD2345', owner_id: 1, user: { id: 1, username: 'admin' }, subscription: { name: 'Blocked security test', type: 'm3u', url: 'https://example.invalid/security-check' } };
-for (const route of ['queue','pair','delete-subscription','forget','check-subscription','check-all','line/save','line/check','line/remove','cancel','revoke','password','execute']) {
+for (const route of ['queue','pair','delete-subscription','forget','check-subscription','check-all','line/save','line/check','line/remove','line/details','line/update','line/send','admin/create','admin/status','admin/delete','cancel','revoke','password','execute']) {
   expect((await call(route, body, nonce)).status, 401, route + ' requires account login even with a valid anonymous CSRF token');
 }
 expect((await call('queue', body, nonce, base.origin, { 'X-Tux-Device-Key': 'a'.repeat(64), 'X-User-Id': '1' })).status, 401, 'Device/user headers do not bypass browser login');
@@ -34,6 +34,7 @@ expect((await call('queue', body)).status, 403, 'Missing CSRF rejected');
 expect((await call('queue', body, nonce, 'https://attacker.invalid')).status, 403, 'Wrong Origin rejected');
 expect((await call('devices', undefined, undefined, base.origin, { Cookie: 'tuxportal_session=' + '0'.repeat(32) })).status, 401, 'Forged session cookie rejected');
 expect((await call('device/poll', { protocol: 2 }, undefined, base.origin, { 'X-Tux-Device-Key': 'a'.repeat(64) })).status, 401, 'Unknown device key rejected');
+expect((await call('admin/users')).status,401,'Account administration cannot be read anonymously');
 const result = { ok: true, checkedAt: new Date().toISOString(), target: base.origin, checks };
 if (process.argv[3] && !process.argv[3].startsWith('--')) await writeFile(process.argv[3], JSON.stringify(result, null, 2));
 console.log(`Anonymous portal security checks passed (${checks.length}). No account login, real device or provider URL was used.`);

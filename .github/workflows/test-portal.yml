@@ -17,8 +17,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: sudo apt-get update && sudo apt-get install -y php-cli php-sqlite3
+      - run: sudo apt-get update && sudo apt-get install -y php-cli php-sqlite3 composer
       - run: npm ci
+      - run: composer install --working-dir=portal --no-dev --no-scripts --no-plugins --prefer-dist --no-interaction
       - name: Build and package portal
         run: |
           npx tsc --project portal/tsconfig.json --noEmit
@@ -27,6 +28,7 @@ jobs:
           php -l portal/server/api.php
           php -l portal/server/migrations.php
           php -l portal/server/checker.php
+          php -l portal/server/accounts.php
           php -l portal/install.php
       - name: Test real PHP authentication and device delivery
         env:

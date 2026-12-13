@@ -4,6 +4,7 @@ dist/
 build/
 /arch-output/
 /portal/dist-package/
+/portal/vendor/
 .vscode/
 .DS_Store
 src-tauri/target/
