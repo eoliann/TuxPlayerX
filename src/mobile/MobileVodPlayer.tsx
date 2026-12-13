@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Captions, Download, Expand, FastForward, Maximize, Minimize, Pause, Play, Rewind, Shrink, X } from 'lucide-react';
 import { api } from '../core/api';
 import type { VodPlayRequest } from '../core/types';
@@ -49,6 +49,8 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
   const [paused, setPaused] = useState(false);
   const [position, setPosition] = useState<{ time: number; duration: number } | null>(null);
   const hideTimer = useRef<number | undefined>(undefined);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const restoringFocus = useRef(false);
   const [initialTime] = useState(() => loadProgress()[playback.key]?.time);
 
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
@@ -67,19 +69,30 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
   // The video already fills the screen; the button turns it to landscape so a film uses the whole width.
   const { fullscreen, toggle: toggleFullscreen } = useFullscreen();
 
-  const showBar = () => {
+  const showBar = useCallback(() => {
+    if (restoringFocus.current) return;
     setBarVisible(true);
     window.clearTimeout(hideTimer.current);
+    if (subtitlesOpen) return;
     hideTimer.current = window.setTimeout(() => {
-      if (!rootRef.current?.contains(document.activeElement) || document.activeElement === rootRef.current) setBarVisible(false);
+      // Editing the delay keeps the keyboard and field available. A focused button
+      // must not pin the controls on screen after a touch or remote action.
+      if (controlsRef.current?.contains(document.activeElement)) {
+        if (document.activeElement?.matches('input, select, textarea')) return;
+        restoringFocus.current = true;
+        rootRef.current?.focus({ preventScroll: true });
+        restoringFocus.current = false;
+      }
+      setBarVisible(false);
     }, BAR_HIDE_MS);
-  };
+  }, [subtitlesOpen]);
 
   useEffect(() => {
-    rootRef.current?.focus();
     showBar();
     return () => window.clearTimeout(hideTimer.current);
-  }, []);
+  }, [showBar]);
+
+  useEffect(() => { rootRef.current?.focus(); }, []);
 
   // Pause when the app goes to the background; the position is kept.
   useEffect(() => {
@@ -132,12 +145,12 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [subtitlesOpen]);
+  }, [subtitlesOpen, showBar]);
 
   const progressPercent = position && position.duration > 0 ? (position.time / position.duration) * 100 : 0;
 
   return (
-    <div ref={rootRef} tabIndex={-1} data-nav-scope className="fixed inset-0 z-50 bg-black text-white outline-none" onClick={showBar} onFocus={showBar}>
+    <div ref={rootRef} tabIndex={-1} data-nav-scope className="fixed inset-0 z-50 bg-black text-white outline-none" onPointerDown={showBar} onClick={showBar} onFocus={showBar} onBlur={showBar}>
       <VideoSurface
         ref={surfaceRef}
         src={playback.url}
@@ -160,6 +173,10 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
         className="min-h-0 rounded-none border-0 shadow-none"
       />
       <div
+        ref={controlsRef}
+        aria-label="Playback controls"
+        aria-hidden={!barVisible}
+        inert={!barVisible}
         className={cn(
           'pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/85 to-transparent transition-opacity duration-300',
           barVisible ? 'opacity-100' : 'opacity-0',
@@ -178,7 +195,7 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
             {fullscreen ? <Minimize size={20} /> : <Maximize size={20} />}
           </button>
         </div>
-        <div className="pointer-events-auto mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <div className={cn('mt-3 flex flex-wrap items-center gap-2 text-xs', barVisible && 'pointer-events-auto')}>
           <button className="btn-secondary" onClick={() => setSubtitlesOpen(true)}><Captions size={18} /> Subtitles</button>
           {playback.downloadId ? <span>Playing offline</span> : playback.request && <button className="btn-secondary" disabled={busy} onClick={async () => {
             setBusy(true);
