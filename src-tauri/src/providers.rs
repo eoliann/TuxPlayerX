@@ -639,30 +639,53 @@ async fn request_mac_link(session: &MacPortalSession, link_type: &str, cmd: &str
 }
 
 async fn refresh_mac_info(sub: &Subscription) -> anyhow::Result<SubscriptionInfo> {
-    let session = mac_session(sub, true).await?;
+    let session = mac_handshake(sub).await?;
     let profile = mac_get_profile(&session).await.ok();
+    if let Ok(mut cache)=mac_sessions().lock(){cache.insert(mac_session_key(sub),(session.clone(),Instant::now()));}
     let mut payloads: Vec<Value> = Vec::new();
-    if let Some(profile) = profile { payloads.push(profile); }
 
     for action in ["get_main_info", "get_account_info"] {
-        let params = vec![("type".to_string(), "account_info".to_string()), ("action".to_string(), action.to_string())];
-        if let Ok(payload) = mac_request(&session, params).await {
+        let response=session.client.get(&session.api_url).bearer_auth(&session.token)
+            .query(&[("type","account_info"),("action",action),("JsHttpRequest","1-xml")]).timeout(Duration::from_secs(8)).send().await;
+        if let Ok(response)=response.and_then(reqwest::Response::error_for_status) {
+          if let Ok(payload)=security::read_json_limited(response).await {
             payloads.push(payload);
+          }
         }
     }
 
-    let status = first_value(&payloads, &["status", "account_status", "state"]).unwrap_or_else(|| "Active".to_string());
-    let expires = first_normalized_value(&payloads, &["end_date", "expire_billing_date", "expires", "exp_date", "expiration", "expire_date", "account_expire", "login_expire", "tariff_plan_until"], format_exp_date);
-    let active = first_value(&payloads, &["active_cons", "active_connections", "online", "online_count", "now_online", "current_connections"]).and_then(|v| parse_i64(&v));
-    let max = first_value(&payloads, &["max_online", "max_connections", "max_cons", "allowed_cons", "allowed_connections", "total_connections"]).and_then(|v| parse_i64(&v));
+    if let Some(profile) = profile { payloads.push(profile); }
+    Ok(mac_account_info(&payloads))
+}
 
-    Ok(SubscriptionInfo {
-        status,
-        expires_at: expires,
-        active_connections: active,
-        max_connections: max,
-        message: Some("MAC account info loaded from the authorized portal response where available.".to_string()),
-    })
+fn mac_account_info(payloads: &[Value]) -> SubscriptionInfo {
+    const EXPIRY: &[&str] = &["end_date","expire_billing_date","expires","exp_date","expiration","expire_date","expires_at","expiration_date","account_expire","login_expire","tariff_plan_until","tariff_expired_date","tariff_expire_date","valid_until","subscription_expiry"];
+    fn real_date(raw:String)->Option<String>{format_exp_date(raw).filter(|date|date!="Unlimited")}
+    fn phone_date(raw:String)->Option<String>{
+        // Some authorized portals put expiry in `phone`. Never interpret phone numbers as Unix timestamps.
+        if NaiveDate::parse_from_str(raw.trim(),"%Y-%m-%d").is_ok(){return real_date(raw);}
+        if raw.trim().chars().all(|ch|ch.is_ascii_digit()||matches!(ch,'+'|'-'|' '| '('|')')) {return None;}
+        real_date(raw)
+    }
+    fn connection(raw:String)->Option<String>{parse_i64(&raw).filter(|count|*count>=0).map(|count|count.to_string())}
+    fn status(raw:String)->Option<String>{match raw.trim().to_ascii_lowercase().as_str(){"active"|"enabled"|"ok"=>Some("Active".into()),"expired"=>Some("Expired".into()),"disabled"|"inactive"=>Some("Disabled".into()),"blocked"|"banned"=>Some("Blocked".into()),_=>None}}
+    fn unlimited(raw:String)->Option<String>{(raw.trim().eq_ignore_ascii_case("unlimited")||raw.trim().eq_ignore_ascii_case("never")).then(||"Unlimited".into())}
+    let expires=first_normalized_value(payloads,EXPIRY,real_date)
+        .or_else(||first_normalized_value(payloads,&["phone"],phone_date))
+        .or_else(||first_normalized_value(payloads,EXPIRY,format_exp_date))
+        .or_else(||first_normalized_value(payloads,&["phone"],unlimited));
+    let active=first_normalized_value(payloads,&["active_cons","active_connections","online","online_count","now_online","current_connections","active_sessions"],connection).and_then(|raw|parse_i64(&raw));
+    let max=first_normalized_value(payloads,&["max_online","max_connections","max_cons","allowed_cons","allowed_connections","total_connections","max_sessions"],connection).and_then(|raw|parse_i64(&raw));
+    let blocked=first_normalized_value(payloads,&["blocked","is_blocked"],|raw|matches!(raw.trim().to_ascii_lowercase().as_str(),"1"|"true"|"yes").then(||"Blocked".into()));
+    let status=blocked.or_else(||first_normalized_value(payloads,&["account_status","status","state"],status)).unwrap_or_else(||{
+        if expires.as_deref().and_then(|raw|NaiveDate::parse_from_str(raw,"%Y-%m-%d").ok()).is_some_and(|date|date<Utc::now().date_naive()){"Expired".into()}
+        else if expires.is_some()||active.is_some()||max.is_some(){"Info available".into()}else{"Unknown".into()}
+    });
+    let message=if expires.is_none()&&active.is_none()&&max.is_none(){"The portal did not expose a recognized expiry date or connection limits. Previously saved information was retained."}
+        else if expires.is_none(){"Connection information received. The portal did not expose a recognized expiry date; any previously saved date was retained."}
+        else if active.is_none()||max.is_none(){"Expiry received. The portal did not expose all connection counts; previously saved counts were retained."}
+        else{"MAC account information refreshed."};
+    SubscriptionInfo{status,expires_at:expires,active_connections:active,max_connections:max,message:Some(message.into())}
 }
 
 
@@ -1484,20 +1507,53 @@ fn format_exp_date(raw: String) -> Option<String> {
         (1..=9999).contains(&date.year()).then(|| date.format("%Y-%m-%d").to_string())
     };
     if let Ok(ts) = raw.parse::<i64>() {
+        // A few portals expose milliseconds rather than Unix seconds.
+        let ts=if ts>=1_000_000_000_000 {ts/1000}else{ts};
         return (ts > 0).then(|| DateTime::<Utc>::from_timestamp(ts, 0)).flatten().and_then(|dt| format_date(dt.date_naive()));
     }
     if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
         return format_date(dt.date_naive());
     }
-    if let Ok(dt) = NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
-        return format_date(dt.date());
+    for pattern in ["%Y-%m-%d %H:%M:%S%.f","%Y-%m-%dT%H:%M:%S%.f","%Y-%m-%d %H:%M","%d.%m.%Y %H:%M:%S","%d/%m/%Y %H:%M:%S","%B %e, %Y, %I:%M %p","%b %e, %Y, %I:%M %p"] {
+        if let Ok(dt)=NaiveDateTime::parse_from_str(raw,pattern){return format_date(dt.date());}
     }
-    NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok().and_then(format_date)
+    for pattern in ["%Y-%m-%d","%d.%m.%Y","%d/%m/%Y","%Y/%m/%d","%B %e, %Y","%b %e, %Y","%e %B %Y","%e %b %Y"] {
+        if let Ok(date)=NaiveDate::parse_from_str(raw,pattern){return format_date(date);}
+    }
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Opt-in, read-only MAC metadata diagnosis. Never print portal/MAC/token/raw values.
+    #[test]
+    #[ignore]
+    fn real_mac_metadata_report() {
+        let path=std::env::var("TUXPLAYERX_DIAG_DB").expect("Set diagnostic database path");
+        let id:i64=std::env::var("TUXPLAYERX_DIAG_SUB_ID").expect("Set subscription id").parse().unwrap();
+        let db=rusqlite::Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).expect("Could not open database read-only");
+        let sub=db.query_row("SELECT type,portal_url,mac_address FROM subscriptions WHERE id=?1",[id],|row|{
+            let portal:Option<String>=row.get(1)?;let mac:Option<String>=row.get(2)?;
+            Ok(serde_json::from_value::<Subscription>(serde_json::json!({"name":"Diagnostic fixture","type":row.get::<_,String>(0)?,"portalUrl":crate::secret_store::unprotect_opt(portal),"macAddress":crate::secret_store::unprotect_opt(mac),"isDefault":false})).unwrap())
+        }).expect("Subscription not found");drop(db);assert_eq!(sub.sub_type,"mac");
+        tauri::async_runtime::block_on(async {
+            let session=mac_handshake(&sub).await.unwrap_or_else(|_|panic!("MAC handshake failed; provider details withheld"));
+            let mut payloads=Vec::new();
+            if let Ok(profile)=mac_get_profile(&session).await {println!("profile_received=true");payloads.push(profile);}else{println!("profile_received=false");}
+            for action in ["get_main_info","get_account_info"] {
+                let result=mac_request(&session,vec![("type".into(),"account_info".into()),("action".into(),action.into())]).await;
+                if let Ok(payload)=result{println!("{action}_received=true");payloads.push(payload);}else{println!("{action}_received=false");}
+            }
+            for key in ["end_date","expire_billing_date","expires","exp_date","expiration","expire_date","tariff_expired_date","tariff_plan_until","phone","max_online","max_connections","active_cons","online"] {
+                if let Some(value)=first_value(&payloads,&[key]){println!("field={key}; date_recognized={}",format_exp_date(value).is_some());}
+            }
+            let info=mac_account_info(&payloads);
+            println!("normalized_expiry={:?}; active_count_available={}; max_count_available={}",info.expires_at,info.active_connections.is_some(),info.max_connections.is_some());
+            println!("Provider metadata inspected read-only. Source, MAC, tokens and raw fields withheld.");
+        });
+    }
 
     /// Opt-in provider check using a selected local subscription. Reads the database without
     /// changing it and never prints credentials, addresses, names or remote error bodies.
@@ -1630,6 +1686,39 @@ mod tests {
         }
         assert_eq!(format_exp_date("2028-02-29".into()).as_deref(), Some("2028-02-29"));
         assert_eq!(format_exp_date("2020-01-01".into()).as_deref(), Some("2020-01-01"));
+    }
+
+    #[test]
+    fn mac_account_metadata_parses_named_dates_without_treating_phone_numbers_as_expiry() {
+        for date in ["August 21, 2027, 12:00 am","Aug 21, 2027, 12:00 AM","21.08.2027","21/08/2027","August 21, 2027","2027-08-21"] {
+            let info=mac_account_info(&[serde_json::json!({"js":{"expire_billing_date":"0000-00-00","phone":date,"max_online":"2","online":"unknown","active_connections":0}})]);
+            assert_eq!(info.expires_at.as_deref(),Some("2027-08-21"),"{date}");assert_eq!(info.max_connections,Some(2));assert_eq!(info.active_connections,Some(0));
+        }
+        for phone in ["40722222222","+40 (722) 222222","1893456000"] {
+            assert!(mac_account_info(&[serde_json::json!({"js":{"phone":phone}})]).expires_at.is_none());
+        }
+        let info=mac_account_info(&[serde_json::json!({"js":{"tariff_expired_date":"2030-01-01"}}),serde_json::json!({"js":{"exp_date":0}})]);
+        assert_eq!(info.expires_at.as_deref(),Some("2030-01-01"));
+        assert_eq!(format_exp_date("1893456000000".into()).as_deref(),Some("2030-01-01"));
+        let empty=mac_account_info(&[serde_json::json!({"js":[]})]);assert_eq!(empty.status,"Unknown");assert!(empty.message.unwrap().contains("did not expose"));
+    }
+
+    #[test]
+    fn mac_refresh_uses_account_date_when_optional_endpoint_is_unsupported() {
+        use std::io::{Read,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port();
+        let upstream=std::thread::spawn(move||{
+            for expected in ["handshake","get_profile","get_main_info","get_account_info"] {
+                let(mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let mut head=Vec::new();
+                while !head.windows(4).any(|part|part==b"\r\n\r\n"){let mut buffer=[0;4096];let read=stream.read(&mut buffer).unwrap();if read==0{break;}head.extend_from_slice(&buffer[..read]);}
+                let head=String::from_utf8_lossy(&head);let target=head.split_whitespace().nth(1).unwrap();let url=Url::parse(&format!("http://127.0.0.1{target}")).unwrap();let params:HashMap<_,_>=url.query_pairs().collect();assert_eq!(params["action"],expected);
+                let body=match expected {"handshake"=>serde_json::json!({"js":{"token":"fixture-token"}}),"get_profile"=>serde_json::json!({"js":{"expire_billing_date":"0000-00-00","status":0}}),"get_main_info"=>serde_json::json!({"js":{"phone":"August 21, 2027, 12:00 am","max_online":"2","online":"0"}}),_=>serde_json::json!({"error":"not supported"})}.to_string();
+                let status=if expected=="get_account_info"{"404 Not Found"}else{"200 OK"};write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let sub:Subscription=serde_json::from_value(serde_json::json!({"name":"MAC metadata fixture","type":"mac","portalUrl":format!("http://127.0.0.1:{port}/c/"),"macAddress":"00:1A:79:00:00:01","isDefault":false})).unwrap();
+        let info=tauri::async_runtime::block_on(refresh_mac_info(&sub)).unwrap();assert_eq!(info.expires_at.as_deref(),Some("2027-08-21"));assert_eq!(info.active_connections,Some(0));assert_eq!(info.max_connections,Some(2));
+        upstream.join().unwrap();mac_sessions().lock().unwrap().remove(&mac_session_key(&sub));
     }
 
     #[test]

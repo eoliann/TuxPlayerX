@@ -23,6 +23,7 @@ const emptyForm: Subscription = {
 };
 
 export function SubscriptionsView({ onChanged, onStatus, reloadToken = 0 }: Props) {
+  const [refreshing, setRefreshing] = useState<number | null>(null);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [editing, setEditing] = useState<Subscription | null>(null);
   const [form, setForm] = useState<Subscription>(emptyForm);
@@ -106,14 +107,15 @@ export function SubscriptionsView({ onChanged, onStatus, reloadToken = 0 }: Prop
   };
 
   const refreshInfo = async (sub: Subscription) => {
-    if (!sub.id) return;
+    if (!sub.id || refreshing !== null) return;
+    setRefreshing(sub.id);
     try {
       const info = await api.refreshSubscriptionInfo(sub.id);
-      onStatus(`Info refreshed: ${info.status}`);
+      onStatus(`Info refreshed: ${info.status} · Expires: ${formatExpiry(info.expiresAt ?? sub.expiresAt)}${info.message ? ` · ${info.message}` : ''}`);
       await load();
     } catch (err) {
       onStatus(String(err));
-    }
+    } finally { setRefreshing(null); }
   };
 
   return (
@@ -203,7 +205,7 @@ export function SubscriptionsView({ onChanged, onStatus, reloadToken = 0 }: Prop
               <div className="flex flex-wrap gap-2">
                 <button onClick={() => startEdit(sub)} className="btn-secondary">Edit</button>
                 <button onClick={() => setDefault(sub)} className="btn-secondary"><CheckCircle2 size={15} /> Default</button>
-                <button onClick={() => refreshInfo(sub)} className="btn-secondary"><RefreshCw size={15} /> Refresh info</button>
+                <button disabled={refreshing !== null} onClick={() => refreshInfo(sub)} className="btn-secondary"><RefreshCw size={15} className={refreshing === sub.id ? 'animate-spin' : ''} /> Refresh info</button>
                 <button onClick={() => refreshInfo(sub)} className="btn-secondary"><Info size={15} /> Info</button>
                 <button onClick={() => remove(sub)} className="btn-danger"><Trash2 size={15} /> Delete</button>
               </div>

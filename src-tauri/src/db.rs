@@ -469,7 +469,7 @@ impl Database {
     pub fn update_subscription_info(&self, id: i64, info: &SubscriptionInfo) -> anyhow::Result<()> {
         let conn = &self.conn;
         conn.execute(
-            "UPDATE subscriptions SET expires_at=?1, active_connections=?2, max_connections=?3, updated_at=?4 WHERE id=?5",
+            "UPDATE subscriptions SET expires_at=COALESCE(?1,expires_at), active_connections=COALESCE(?2,active_connections), max_connections=COALESCE(?3,max_connections), updated_at=?4 WHERE id=?5",
             params![
                 info.expires_at,
                 info.active_connections,
@@ -549,6 +549,17 @@ fn row_to_subscription(row: &rusqlite::Row<'_>) -> rusqlite::Result<Subscription
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_account_refresh_keeps_known_metadata_and_accepts_zero_connections() {
+        let (db,dir)=temp_db("partial-info");
+        let sub:Subscription=serde_json::from_value(serde_json::json!({"name":"MAC fixture","type":"mac","portalUrl":"https://example.test/c/","macAddress":"00:1A:79:00:00:01","isDefault":false})).unwrap();
+        let id=db.save_subscription(&sub).unwrap();
+        db.update_subscription_info(id,&SubscriptionInfo{status:"Active".into(),expires_at:Some("2027-08-21".into()),active_connections:Some(1),max_connections:Some(2),message:None}).unwrap();
+        db.update_subscription_info(id,&SubscriptionInfo{status:"Unknown".into(),expires_at:None,active_connections:Some(0),max_connections:None,message:None}).unwrap();
+        let stored=db.get_subscription(id).unwrap().unwrap();assert_eq!(stored.expires_at.as_deref(),Some("2027-08-21"));assert_eq!(stored.active_connections,Some(0));assert_eq!(stored.max_connections,Some(2));
+        drop(db);std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn remote_delivery_commits_receipt_and_does_not_duplicate_or_restore_deleted_subscriptions() {
