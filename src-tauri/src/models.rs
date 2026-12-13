@@ -198,6 +198,7 @@ pub struct VodItem {
 pub struct VodPage {
     pub items: Vec<VodItem>,
     pub has_more: bool,
+    pub next_page: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

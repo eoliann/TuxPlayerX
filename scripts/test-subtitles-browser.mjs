@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 const profile = await mkdtemp(join(tmpdir(), 'tuxplayerx-subtitle-test-'));
 const executable = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const expiry = process.argv.includes('--expiry');
 const chrome = spawn(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
 let socket;
 try {
@@ -41,11 +42,11 @@ try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
-  await send('Page.navigate', { url: 'http://127.0.0.1:3000/tests/subtitles.html' }, sessionId);
+  await send('Page.navigate', { url: `http://127.0.0.1:3000/tests/${expiry ? 'expiry' : 'subtitles'}.html` }, sessionId);
   let result;
   for (let i = 0; i < 90; i++) {
     await new Promise(resolve => setTimeout(resolve, 500));
-    const response = await send('Runtime.evaluate', { expression: 'window.subtitleTest', returnByValue: true }, sessionId);
+    const response = await send('Runtime.evaluate', { expression: expiry ? 'window.expiryTest' : 'window.subtitleTest', returnByValue: true }, sessionId);
     result = response.result.value;
     if (result) break;
   }
@@ -54,7 +55,7 @@ try {
     await writeFile(process.env.SUBTITLE_SCREENSHOT, Buffer.from(screenshot.data, 'base64'));
   }
   if (!result?.ok) throw new Error(JSON.stringify(result || { error: 'Browser test timed out' }));
-  console.log(`Browser subtitle checks passed (${result.checks.length}):\n${result.checks.join('\n')}`);
+  console.log(`Browser ${expiry ? 'expiry' : 'subtitle'} checks passed (${result.checks.length}):\n${result.checks.join('\n')}`);
   await send('Browser.close');
 } finally {
   socket?.close();

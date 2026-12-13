@@ -627,9 +627,9 @@ async fn vod_categories(state: State<'_, AppState>, subscription_id: i64, kind: 
 }
 
 #[tauri::command]
-async fn vod_items(state: State<'_, AppState>, subscription_id: i64, kind: String, category_id: String, page: Option<u32>, force: Option<bool>) -> Result<VodPage, String> {
+async fn vod_items(state: State<'_, AppState>, subscription_id: i64, kind: String, category_id: String, page: Option<u32>, force: Option<bool>, search: Option<String>) -> Result<VodPage, String> {
     let sub = subscription_by_id(&state, subscription_id)?;
-    providers::vod_items(&sub, &kind, &category_id, page.unwrap_or(1), force.unwrap_or(false)).await.map_err(err)
+    providers::vod_items(&sub, &kind, &category_id, page.unwrap_or(1), force.unwrap_or(false), search.as_deref().unwrap_or("")).await.map_err(err)
 }
 
 #[tauri::command]

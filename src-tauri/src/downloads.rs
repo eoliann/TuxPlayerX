@@ -1,12 +1,107 @@
 //! Offline VOD library. Only completed, app-owned files can be played or removed.
 //! Stream URLs, portal commands and subscription credentials are never written to the index.
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, io::SeekFrom, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Duration};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1000;
+const RESUME_OVERLAP: u64 = 64 * 1024;
+
+#[derive(Clone, Copy)]
+struct RetryPolicy { attempts: u32, delay: Duration }
+impl Default for RetryPolicy {
+    fn default() -> Self { Self { attempts: 5, delay: Duration::from_secs(2) } }
+}
+
+fn content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let (range, size) = value.strip_prefix("bytes ")?.split_once('/')?;
+    let (first, last) = range.split_once('-')?;
+    let (first, last, size) = (first.parse::<u64>().ok()?, last.parse::<u64>().ok()?, size.parse::<u64>().ok()?);
+    (first <= last && last < size).then_some((first, last, size))
+}
+
+fn valid_resume_range(value: &str, start: u64, total: u64, length: Option<u64>) -> bool {
+    content_range(value).map(|(first, last, size)| first == start && size == total && length.map(|n| n == last - first + 1).unwrap_or(true)).unwrap_or(false)
+}
+
+struct Reconnected { response: reqwest::Response, overlap: Vec<u8>, first: Vec<u8>, end: u64, window: u64 }
+
+async fn reconnect(client: &reqwest::Client, file: &mut tokio::fs::File, target: &mut String, bytes: &mut u64, total: u64, extension: &str,
+    validator: &Option<(reqwest::header::HeaderName, String)>, attempts: &mut u32, policy: RetryPolicy,
+    source: &Option<(crate::models::Subscription, crate::models::VodPlayRequest)>, shared: &Arc<Mutex<Store>>, id: &str, reason: Option<&str>, window: u64) -> Result<Reconnected, String> {
+    while *attempts < policy.attempts {
+        *attempts += 1;
+        {
+            let mut store = shared.lock().map_err(|_| "Offline library unavailable.")?;
+            let entry = store.entries.get_mut(id).ok_or("Download removed.")?;
+            if entry.status != "downloading" { return Err("Download cancelled.".into()); }
+            entry.error = reason.map(|reason| format!("{reason} Reconnecting ({}/{})…", attempts, policy.attempts));
+        }
+        if reason.is_some() || *attempts > 1 { tokio::time::sleep(policy.delay.saturating_mul(1 << (*attempts - 1).min(4)).min(Duration::from_secs(30))).await; }
+        let start = bytes.saturating_sub(RESUME_OVERLAP.min((window / 2).max(1)));
+        file.flush().await.map_err(|_| "Could not prepare the partial video for resuming.")?;
+        let mut overlap = vec![0_u8; (*bytes - start) as usize];
+        file.seek(SeekFrom::Start(start)).await.map_err(|_| "Could not read the partial video.")?;
+        file.read_exact(&mut overlap).await.map_err(|_| "Could not verify the partial video.")?;
+        file.seek(SeekFrom::Start(*bytes)).await.map_err(|_| "Could not resume writing the video.")?;
+        let mut request = client.get(target.as_str()).header(reqwest::header::ACCEPT_ENCODING, "identity").header(reqwest::header::RANGE, format!("bytes={start}-"));
+        if let Some((_, value)) = validator { request = request.header(reqwest::header::IF_RANGE, value); }
+        let Ok(mut response) = request.send().await else { continue };
+        let status = response.status().as_u16();
+        if matches!(status, 401 | 403) {
+            drop(response);
+            if let Some((sub, request)) = source {
+                if let Ok(fresh) = crate::providers::resolve_vod_stream(sub, request).await { *target = fresh; }
+                continue;
+            }
+            return Err(format!("The download source refused reconnection (HTTP {status})."));
+        }
+        if matches!(status, 408 | 429 | 500 | 502 | 503 | 504) { continue; }
+        if status == 206 {
+            let range = response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).unwrap_or("");
+            if !valid_resume_range(range, start, total, response.content_length()) {
+                return Err("The source returned an invalid resume range. The partial video has not been marked complete.".into());
+            }
+            if let Some((name, original)) = validator {
+                if response.headers().get(name).and_then(|v| v.to_str().ok()).map(|value| value != original).unwrap_or(false) {
+                    return Err("The source video changed during download. Start a new download.".into());
+                }
+            }
+            match response.chunk().await {
+                Ok(Some(first)) => {
+                    let (_, last, _) = content_range(response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).unwrap_or("")).ok_or("Invalid partial-video range.")?;
+                    return Ok(Reconnected { response, overlap, first: first.to_vec(), end: last + 1, window: last - start + 1 });
+                },
+                _ => continue,
+            }
+        }
+        if status == 200 {
+            // A server that ignores Range must restart safely; never append a second full video.
+            if response.content_length() != Some(total) { return Err("The source video size changed during reconnection. Start a new download.".into()); }
+            let mime = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            let url = response.url().clone();
+            let mut first = Vec::new();
+            let mut failed = false;
+            while first.len() < 1024 {
+                match response.chunk().await {
+                    Ok(Some(chunk)) => first.extend_from_slice(&chunk),
+                    Ok(None) => break,
+                    Err(_) => { failed = true; break; },
+                }
+            }
+            if failed { continue; }
+            if container(&mime, &first, &url)? != extension { return Err("The source video format changed during reconnection.".into()); }
+            file.set_len(0).await.map_err(|_| "Could not restart saving the video.")?;
+            file.seek(SeekFrom::Start(0)).await.map_err(|_| "Could not restart saving the video.")?;
+            *bytes = 0;
+            return Ok(Reconnected { response, overlap: Vec::new(), first, end: total, window: total });
+        }
+        return Err(format!("The download source returned HTTP {status} during reconnection."));
+    }
+    Err(format!("{} Could not finish after {} automatic reconnection attempts without progress. Try again later or use another source.", reason.unwrap_or("The source stopped serving the next video range."), policy.attempts))
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,26 +210,38 @@ fn container(content_type: &str, bytes: &[u8], url: &url::Url) -> Result<&'stati
 
 async fn transfer(dir: &Path, id: &str, sub: crate::models::Subscription, request: crate::models::VodPlayRequest, shared: &Arc<Mutex<Store>>) -> Result<(), String> {
     let target = crate::providers::resolve_vod_stream(&sub, &request).await.map_err(crate::err)?;
-    transfer_url(dir, id, &target, shared).await
+    transfer_url(dir, id, &target, shared, Some((sub, request)), RetryPolicy::default()).await
 }
 
-async fn transfer_url(dir: &Path, id: &str, target: &str, shared: &Arc<Mutex<Store>>) -> Result<(), String> {
+async fn transfer_url(dir: &Path, id: &str, target: &str, shared: &Arc<Mutex<Store>>, source: Option<(crate::models::Subscription, crate::models::VodPlayRequest)>, policy: RetryPolicy) -> Result<(), String> {
+    let mut target = target.to_string();
     let url = url::Url::parse(&target).map_err(|_| "Invalid download source.")?;
     if !matches!(url.scheme(), "http" | "https") { return Err("This source does not support HTTP downloads.".into()); }
     let client = reqwest::Client::builder()
         .user_agent("VLC/3.0.21 LibVLC/3.0.21")
-        .connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(120))
         .timeout(Duration::from_secs(12 * 60 * 60)).referer(false)
         .redirect(crate::security::safe_redirect_policy()).build().map_err(|_| "Could not initialize download.")?;
-    let mut response = client.get(url).send().await.map_err(|_| "Could not reach the download source. Check your connection.")?;
-    if response.status() != reqwest::StatusCode::OK { return Err(format!("Download source returned HTTP {}.", response.status().as_u16())); }
+    let mut response = client.get(url).header(reqwest::header::ACCEPT_ENCODING, "identity").header(reqwest::header::RANGE, "bytes=0-").send().await.map_err(|_| "Could not connect to the download source. Try again later.")?;
+    if !matches!(response.status().as_u16(), 200 | 206) { return Err(format!("Download source returned HTTP {}.", response.status().as_u16())); }
     let mime = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let total = response.content_length().filter(|n| *n > 0).ok_or("The source does not provide a complete file size. This stream cannot be saved reliably for offline viewing.")?;
+    let (total, mut response_end) = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+        let value = response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).unwrap_or("");
+        let (first, last, total) = content_range(value).ok_or("The source returned HTTP 206 without a valid Content-Range. The complete video size cannot be verified.")?;
+        if first != 0 || !valid_resume_range(value, 0, total, response.content_length()) { return Err("The source returned an invalid initial partial-video range.".into()); }
+        (total, last + 1)
+    } else {
+        let total = response.content_length().filter(|n| *n > 0).ok_or("The source does not provide a complete file size. This stream cannot be saved reliably for offline viewing.")?;
+        (total, total)
+    };
     if total > MAX_FILE_BYTES { return Err("This video exceeds the 100 GB per-file download limit.".into()); }
     let final_url = response.url().clone();
+    let validator = response.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).filter(|v| !v.starts_with("W/"))
+        .map(|v| (reqwest::header::ETAG, v.to_string()))
+        .or_else(|| response.headers().get(reqwest::header::LAST_MODIFIED).and_then(|v| v.to_str().ok()).map(|v| (reqwest::header::LAST_MODIFIED, v.to_string())));
     let mut first = Vec::new();
     while first.len() < 1024 {
-        match response.chunk().await.map_err(|_| "Download interrupted. Check your connection.")? {
+        match response.chunk().await.map_err(|_| "The source interrupted the initial video data. Try again later.")? {
             Some(chunk) => first.extend_from_slice(&chunk),
             None => break,
         }
@@ -149,20 +256,49 @@ async fn transfer_url(dir: &Path, id: &str, target: &str, shared: &Arc<Mutex<Sto
         persist(dir, entry)?;
     }
     let part = dir.join(format!("{id}.part"));
-    let mut file = tokio::fs::OpenOptions::new().create_new(true).write(true).open(&part).await.map_err(|_| "Could not create video file. Check free disk space and folder permissions.")?;
+    let mut file = tokio::fs::OpenOptions::new().create_new(true).read(true).write(true).open(&part).await.map_err(|_| "Could not create video file. Check free disk space and folder permissions.")?;
     let mut bytes = 0_u64;
     let mut chunk = Some(first);
+    let mut overlap = Vec::new();
+    let mut checked = 0;
+    let mut attempts = 0;
+    let mut resumed_at = 0;
+    let mut window = response_end;
     while let Some(data) = chunk {
+        let skip = data.len().min(overlap.len() - checked);
+        if data[..skip] != overlap[checked..checked + skip] { return Err("The resumed video does not match the saved data. Start a new download.".into()); }
+        checked += skip;
+        let data = &data[skip..];
         bytes = bytes.checked_add(data.len() as u64).ok_or("Video file is too large.")?;
-        if bytes > total || bytes > MAX_FILE_BYTES { return Err("The source sent more data than its declared file size.".into()); }
+        if bytes > total || bytes > response_end || bytes > MAX_FILE_BYTES { return Err("The source sent more data than its declared file range or size.".into()); }
         file.write_all(&data).await.map_err(|_| "Could not write video. Check free disk space.")?;
         {
             let mut store = shared.lock().map_err(|_| "Offline library unavailable.")?;
             let entry = store.entries.get_mut(id).ok_or("Download removed.")?;
             if entry.status != "downloading" { return Err("Download cancelled.".into()); }
             entry.bytes = bytes;
+            if !data.is_empty() { entry.error = None; }
         }
-        chunk = response.chunk().await.map_err(|_| "Download interrupted. Download it again when the connection is stable.")?.map(|b| b.to_vec());
+        if bytes > resumed_at { attempts = 0; }
+        if bytes == total { break; }
+        let reason;
+        match response.chunk().await {
+            Ok(Some(data)) => { chunk = Some(data.to_vec()); continue; },
+            Ok(None) if bytes == response_end => reason = None,
+            Ok(None) => reason = Some("The source closed the video transfer before completion."),
+            Err(error) if error.is_timeout() => reason = Some("The source sent no video data for 120 seconds."),
+            Err(_) => reason = Some("The source interrupted the video transfer."),
+        }
+        // Drop the old connection before opening another, including with single-connection sources.
+        drop(response);
+        let resumed = reconnect(&client, &mut file, &mut target, &mut bytes, total, extension, &validator, &mut attempts, policy, &source, shared, id, reason, window).await?;
+        response = resumed.response;
+        response_end = resumed.end;
+        window = resumed.window;
+        overlap = resumed.overlap;
+        checked = 0;
+        chunk = Some(resumed.first);
+        resumed_at = bytes;
     }
     if bytes != total { return Err("Download incomplete: the source closed before the complete video arrived.".into()); }
     file.sync_all().await.map_err(|_| "Could not finish saving the video. Check free disk space.")?;
@@ -172,6 +308,7 @@ async fn transfer_url(dir: &Path, id: &str, target: &str, shared: &Arc<Mutex<Sto
     if entry.status != "downloading" { return Err("Download cancelled.".into()); }
     std::fs::rename(part, dir.join(format!("{id}.{extension}"))).map_err(|_| "Could not finish saving the video.")?;
     entry.status = "complete".into();
+    entry.error = None;
     if let Err(error) = persist(dir, entry) {
         entry.status = "failed".into();
         let _ = std::fs::remove_file(dir.join(format!("{id}.{extension}")));
@@ -308,6 +445,111 @@ pub fn download_set_subtitle(app: tauri::AppHandle, manager: State<DownloadManag
 mod tests {
     use super::*;
 
+    #[test]
+    fn downloads_initial_http_206_and_follows_bounded_video_ranges() {
+        use std::io::{Read, Write};
+        let id = crate::security::random_token();
+        let dir = std::env::temp_dir().join(format!("tuxplayerx-download-test-{id}"));
+        std::fs::create_dir(&dir).unwrap();
+        let shared = Arc::new(Mutex::new(Store::default()));
+        let entry = test_entry(&id); persist(&dir, &entry).unwrap();
+        shared.lock().unwrap().entries.insert(id.clone(), entry);
+        let mut body: Vec<u8> = (0..256 * 1024).map(|i| (i % 251) as u8).collect();
+        body[4..8].copy_from_slice(b"ftyp");
+        let expected = body.clone();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let upstream = std::thread::spawn(move || {
+            let mut count = 0;
+            loop {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let mut buffer = [0_u8; 4096]; let read = stream.read(&mut buffer).unwrap();
+                    if read == 0 { break; } request.extend_from_slice(&buffer[..read]);
+                }
+                let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                let start = head.lines().find_map(|line| line.strip_prefix("range: bytes=")).unwrap().trim().trim_end_matches('-').parse::<usize>().unwrap();
+                let end = (start + 32 * 1024).min(body.len());
+                write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes {start}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", end - 1, body.len(), end - start).unwrap();
+                stream.write_all(&body[start..end]).unwrap();
+                count += 1;
+                if end == body.len() { break; }
+                assert!(count < 40, "Download failed to make progress through the ranges");
+            }
+            count
+        });
+        let result = tauri::async_runtime::block_on(transfer_url(&dir, &id, &format!("http://127.0.0.1:{port}/movie"), &shared, None, RetryPolicy { attempts: 2, delay: Duration::ZERO }));
+        assert!(result.is_ok(), "{result:?}");
+        assert!(upstream.join().unwrap() > 5, "Successful range progress must not consume the retry budget");
+        assert_eq!(std::fs::read(dir.join(format!("{id}.mp4"))).unwrap(), expected);
+        assert_eq!(shared.lock().unwrap().entries[&id].bytes, 256 * 1024);
+        clean_test(&dir, &id);
+    }
+
+    #[test]
+    fn interrupted_transfers_resume_or_restart_without_corrupting_video() {
+        use std::io::{Read, Write};
+        // 0: valid resume, 1: server ignores Range, 2: wrong overlap, 3: wrong range.
+        for scenario in 0..4 {
+            let id = crate::security::random_token();
+            let dir = std::env::temp_dir().join(format!("tuxplayerx-download-test-{id}"));
+            std::fs::create_dir(&dir).unwrap();
+            let shared = Arc::new(Mutex::new(Store::default()));
+            let entry = test_entry(&id); persist(&dir, &entry).unwrap();
+            shared.lock().unwrap().entries.insert(id.clone(), entry);
+            let mut body: Vec<u8> = (0..256 * 1024).map(|i| (i % 251) as u8).collect();
+            body[4..8].copy_from_slice(b"ftyp");
+            let expected = body.clone();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let upstream = std::thread::spawn(move || {
+                for pass in 0..2 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = Vec::new();
+                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let mut buffer = [0_u8; 4096]; let read = stream.read(&mut buffer).unwrap();
+                        if read == 0 { break; } request.extend_from_slice(&buffer[..read]);
+                    }
+                    if pass == 0 {
+                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nETag: \"stable\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                        stream.write_all(&body[..150000]).unwrap();
+                    } else {
+                        let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                        let range = head.lines().find_map(|line| line.strip_prefix("range: bytes=")).unwrap();
+                        let start: usize = range.trim().trim_end_matches('-').parse().unwrap();
+                        assert!(start > 0 && start < 150000, "{head}");
+                        assert!(head.contains("if-range: \"stable\""));
+                        if scenario == 1 {
+                            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                            let _ = stream.write_all(&body);
+                        } else {
+                            let header_start = start + usize::from(scenario == 3);
+                            write!(stream, "HTTP/1.1 206 Partial Content\r\nETag: \"stable\"\r\nContent-Range: bytes {header_start}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len() - 1, body.len(), body.len() - start).unwrap();
+                            let mut suffix = body[start..].to_vec(); if scenario == 2 { suffix[0] ^= 1; }
+                            let _ = stream.write_all(&suffix);
+                        }
+                    }
+                }
+            });
+            let result = tauri::async_runtime::block_on(transfer_url(&dir, &id, &format!("http://127.0.0.1:{port}/movie"), &shared, None, RetryPolicy { attempts: 2, delay: Duration::from_millis(1) }));
+            assert_eq!(result.is_ok(), scenario < 2, "scenario {scenario}: {result:?}");
+            finish_failure(&dir, &id, &shared, result);
+            upstream.join().unwrap();
+            assert_eq!(shared.lock().unwrap().entries[&id].status, if scenario < 2 { "complete" } else { "failed" });
+            if scenario < 2 { assert_eq!(std::fs::read(dir.join(format!("{id}.mp4"))).unwrap(), expected); }
+            assert!(!dir.join(format!("{id}.part")).exists());
+            clean_test(&dir, &id);
+        }
+    }
+
+    #[test]
+    fn resume_ranges_must_match_offset_length_and_original_total() {
+        assert!(valid_resume_range("bytes 100-999/1000", 100, 1000, Some(900)));
+        for range in ["bytes 0-999/1000", "bytes 100-999/2000", "bytes 100-1000/1000", "bytes */1000", "bad"] { assert!(!valid_resume_range(range, 100, 1000, Some(900))); }
+        assert!(!valid_resume_range("bytes 100-999/1000", 100, 1000, Some(1000)));
+    }
+
     fn test_entry(id: &str) -> Entry {
         Entry { id: id.into(), title: "Offline test".into(), source_key: "1|movie|1|".into(), context: Context::default(), status: "downloading".into(), bytes: 0, total_bytes: None, extension: "mp4".into(), created_at: 0, error: None, subtitle_id: None, subtitle_label: String::new(), subtitle_delay: 0.0 }
     }
@@ -339,7 +581,7 @@ mod tests {
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n").unwrap();
                 stream.write_all(&body).unwrap();
             });
-            let result = tauri::async_runtime::block_on(transfer_url(&dir, &id, &format!("http://127.0.0.1:{port}/movie"), &shared));
+            let result = tauri::async_runtime::block_on(transfer_url(&dir, &id, &format!("http://127.0.0.1:{port}/movie"), &shared, None, RetryPolicy { attempts: 0, delay: Duration::ZERO }));
             assert_eq!(result.is_err(), truncated);
             finish_failure(&dir, &id, &shared, result);
             upstream.join().unwrap();

@@ -1,9 +1,11 @@
 {
   "name": "tuxplayerx-tauri",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "type": "module",
   "scripts": {
+    "test:expiry": "node scripts/test-expiry.mjs",
+    "test:expiry:browser": "node scripts/test-subtitles-browser.mjs --expiry",
     "test:subtitles": "node scripts/test-subtitles.mjs",
     "test:subtitles:browser": "node scripts/test-subtitles-browser.mjs",
     "dev": "vite --port=3000",

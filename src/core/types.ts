@@ -146,6 +146,7 @@ export interface VodItem {
 export interface VodPage {
   items: VodItem[];
   hasMore: boolean;
+  nextPage?: number | null;
 }
 
 export interface VodDetails {

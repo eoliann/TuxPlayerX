@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
-use chrono::{DateTime, Duration as ChronoDuration, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONNECTION, COOKIE, USER_AGENT};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -652,13 +652,13 @@ async fn refresh_mac_info(sub: &Subscription) -> anyhow::Result<SubscriptionInfo
     }
 
     let status = first_value(&payloads, &["status", "account_status", "state"]).unwrap_or_else(|| "Active".to_string());
-    let expires = first_value(&payloads, &["end_date", "expire_billing_date", "expires", "exp_date", "expiration", "expire_date", "account_expire", "login_expire", "tariff_plan_until"]);
+    let expires = first_normalized_value(&payloads, &["end_date", "expire_billing_date", "expires", "exp_date", "expiration", "expire_date", "account_expire", "login_expire", "tariff_plan_until"], format_exp_date);
     let active = first_value(&payloads, &["active_cons", "active_connections", "online", "online_count", "now_online", "current_connections"]).and_then(|v| parse_i64(&v));
     let max = first_value(&payloads, &["max_online", "max_connections", "max_cons", "allowed_cons", "allowed_connections", "total_connections"]).and_then(|v| parse_i64(&v));
 
     Ok(SubscriptionInfo {
         status,
-        expires_at: expires.and_then(format_exp_date),
+        expires_at: expires,
         active_connections: active,
         max_connections: max,
         message: Some("MAC account info loaded from the authorized portal response where available.".to_string()),
@@ -762,16 +762,40 @@ pub async fn vod_categories(sub: &Subscription, kind: &str) -> anyhow::Result<Ve
     Ok(categories)
 }
 
-pub async fn vod_items(sub: &Subscription, kind: &str, category_id: &str, page: u32, force: bool) -> anyhow::Result<VodPage> {
+fn filter_vod_titles(items: Vec<VodItem>, search: &str) -> Vec<VodItem> {
+    let search = search.trim().to_lowercase();
+    if search.is_empty() { return items; }
+    items.into_iter().filter(|item| item.name.to_lowercase().contains(&search)).collect()
+}
+
+pub async fn vod_items(sub: &Subscription, kind: &str, category_id: &str, page: u32, force: bool, search: &str) -> anyhow::Result<VodPage> {
+    let search = search.trim();
+    anyhow::ensure!(search.len() <= 256, "Search titles using at most 256 characters.");
+    // A title search spans the whole catalogue, even if a category was selected before typing.
+    let category_id = if search.is_empty() { category_id } else { "*" };
     if sub.sub_type == "mac" {
-        return mac_vod_items(sub, kind, category_id, page.max(1)).await;
+        let mut next = page.max(1);
+        let mut items = Vec::new();
+        let mut has_more = false;
+        // Some portals ignore search or mix movies/series. Walk a bounded batch rather than
+        // searching just the already visible page. The next cursor preserves further pagination.
+        for _ in 0..if search.is_empty() { 1 } else { 10 } {
+            let result = mac_vod_items(sub, kind, category_id, next, search).await?;
+            items.extend(result.items);
+            has_more = result.has_more;
+            next = next.saturating_add(1);
+            if !has_more || items.len() >= 14 { break; }
+        }
+        let mut seen = HashSet::new();
+        items.retain(|item| seen.insert(item.id.clone()));
+        return Ok(VodPage { items, has_more, next_page: has_more.then_some(next) });
     }
     // Xtream returns a whole category at once; keep it in memory so browsing back and forth is instant.
     let key = format!("{}|{}|{kind}|{category_id}", sub.id.unwrap_or_default(), sub.url.as_deref().unwrap_or_default());
     if !force {
         if let Some((loaded, items)) = vod_cache().lock().ok().and_then(|c| c.get(&key).cloned()) {
             if loaded.elapsed() < VOD_CACHE_TTL {
-                return Ok(VodPage { items, has_more: false });
+                return Ok(VodPage { items: filter_vod_titles(items, search), has_more: false, next_page: None });
             }
         }
     }
@@ -784,7 +808,7 @@ pub async fn vod_items(sub: &Subscription, kind: &str, category_id: &str, page: 
         }
         cache.insert(key, (Instant::now(), items.clone()));
     }
-    Ok(VodPage { items, has_more: false })
+    Ok(VodPage { items: filter_vod_titles(items, search), has_more: false, next_page: None })
 }
 
 pub async fn vod_details(sub: &Subscription, item: &VodItem) -> anyhow::Result<VodDetails> {
@@ -896,16 +920,18 @@ async fn mac_vod_categories(sub: &Subscription) -> anyhow::Result<Vec<VodCategor
         .collect())
 }
 
-async fn mac_vod_items(sub: &Subscription, kind: &str, category_id: &str, page: u32) -> anyhow::Result<VodPage> {
+fn mac_vod_params(category_id: &str, page: u32, search: &str) -> Vec<(String, String)> {
+    vec![
+        ("type".into(), "vod".into()), ("action".into(), "get_ordered_list".into()),
+        ("category".into(), category_id.into()), ("genre".into(), "*".into()),
+        ("sortby".into(), "added".into()), ("p".into(), page.to_string()),
+        ("search".into(), search.into()),
+    ]
+}
+
+async fn mac_vod_items(sub: &Subscription, kind: &str, category_id: &str, page: u32, search: &str) -> anyhow::Result<VodPage> {
     let session = mac_session(sub, false).await?;
-    let params = vec![
-        ("type".to_string(), "vod".to_string()),
-        ("action".to_string(), "get_ordered_list".to_string()),
-        ("category".to_string(), category_id.to_string()),
-        ("genre".to_string(), "*".to_string()),
-        ("sortby".to_string(), "added".to_string()),
-        ("p".to_string(), page.to_string()),
-    ];
+    let params = mac_vod_params(category_id, page, search);
     let payload = mac_request(&session, params).await?;
     let js = js_payload(&payload);
     let total = js.get("total_items").and_then(value_to_i64).unwrap_or(0);
@@ -938,7 +964,8 @@ async fn mac_vod_items(sub: &Subscription, kind: &str, category_id: &str, page: 
             })
         })
         .collect();
-    Ok(VodPage { items, has_more: (page as i64).saturating_mul(per_page) < total })
+    let has_more = (page as i64).saturating_mul(per_page) < total;
+    Ok(VodPage { items: filter_vod_titles(items, search), has_more, next_page: has_more.then_some(page.saturating_add(1)) })
 }
 
 /// One `<programme>` entry from the XMLTV file, kept in memory between channel switches.
@@ -1391,29 +1418,35 @@ fn epg_label(dt: &DateTime<Utc>) -> String {
 }
 
 fn first_value(payloads: &[Value], keys: &[&str]) -> Option<String> {
+    first_normalized_value(payloads, keys, Some)
+}
+
+fn first_normalized_value(payloads: &[Value], keys: &[&str], normalize: fn(String) -> Option<String>) -> Option<String> {
     for payload in payloads {
-        if let Some(v) = first_value_in(payload, keys) {
+        if let Some(v) = first_value_in(payload, keys, normalize) {
             return Some(v);
         }
     }
     None
 }
 
-fn first_value_in(value: &Value, keys: &[&str]) -> Option<String> {
+fn first_value_in(value: &Value, keys: &[&str], normalize: fn(String) -> Option<String>) -> Option<String> {
     if let Some(obj) = value.as_object() {
         for (key, val) in obj {
             if keys.iter().any(|wanted| key.eq_ignore_ascii_case(wanted)) {
                 if let Some(out) = value_to_string(val) {
-                    if !out.trim().is_empty() { return Some(out); }
+                    if !out.trim().is_empty() {
+                        if let Some(out) = normalize(out) { return Some(out); }
+                    }
                 }
             }
         }
         for val in obj.values() {
-            if let Some(found) = first_value_in(val, keys) { return Some(found); }
+            if let Some(found) = first_value_in(val, keys, normalize) { return Some(found); }
         }
     } else if let Some(arr) = value.as_array() {
         for val in arr {
-            if let Some(found) = first_value_in(val, keys) { return Some(found); }
+            if let Some(found) = first_value_in(val, keys, normalize) { return Some(found); }
         }
     }
     None
@@ -1445,27 +1478,107 @@ fn parse_i64(s: &str) -> Option<i64> {
 }
 
 fn format_exp_date(raw: String) -> Option<String> {
-    let raw = raw.trim().to_string();
-    if raw.is_empty() || raw.eq_ignore_ascii_case("null") || raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("unknown") { return None; }
-    if raw == "0" || raw == "-1" { return Some("Unlimited".to_string()); }
+    let raw = raw.trim();
+    if matches!(raw.to_ascii_lowercase().as_str(), "0" | "-1" | "unlimited") { return Some("Unlimited".to_string()); }
+    let format_date = |date: NaiveDate| {
+        (1..=9999).contains(&date.year()).then(|| date.format("%Y-%m-%d").to_string())
+    };
     if let Ok(ts) = raw.parse::<i64>() {
-        if ts > 0 {
-            let dt = DateTime::<Utc>::from_timestamp(ts, 0)?;
-            return Some(dt.format("%Y-%m-%d").to_string());
-        }
+        return (ts > 0).then(|| DateTime::<Utc>::from_timestamp(ts, 0)).flatten().and_then(|dt| format_date(dt.date_naive()));
     }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(&raw) {
-        return Some(dt.format("%Y-%m-%d").to_string());
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
+        return format_date(dt.date_naive());
     }
-    if let Ok(dt) = NaiveDateTime::parse_from_str(&raw, "%Y-%m-%d %H:%M:%S") {
-        return Some(dt.date().to_string());
+    if let Ok(dt) = NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
+        return format_date(dt.date());
     }
-    Some(raw)
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok().and_then(format_date)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vod_title_search_uses_the_whole_catalogue_not_the_selected_category() {
+        let sub: Subscription = serde_json::from_value(serde_json::json!({"id": 987654, "name": "Search fixture", "type": "m3u", "url": "https://example.test/get.php?username=test&password=test", "isDefault": false})).unwrap();
+        let items: Vec<VodItem> = serde_json::from_value(serde_json::json!([
+            {"id":"first","name":"First page movie","kind":"movie"},
+            {"id":"last","name":"Wanted Movie Elsewhere","kind":"movie"}
+        ])).unwrap();
+        let key = format!("{}|{}|movie|*", sub.id.unwrap(), sub.url.as_deref().unwrap());
+        vod_cache().lock().unwrap().insert(key.clone(), (Instant::now(), items));
+        let result = tauri::async_runtime::block_on(vod_items(&sub, "movie", "different-category", 1, false, "wanted movie")).unwrap();
+        assert_eq!(result.items.len(), 1); assert_eq!(result.items[0].id, "last");
+        assert!(!result.has_more);
+        vod_cache().lock().unwrap().remove(&key);
+    }
+
+    #[test]
+    fn mac_search_finds_titles_after_empty_batches_and_preserves_next_page() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let upstream = std::thread::spawn(move || {
+            for expected_page in 1..=11 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut head = Vec::new();
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let mut buffer = [0_u8; 4096]; let read = stream.read(&mut buffer).unwrap();
+                    if read == 0 { break; } head.extend_from_slice(&buffer[..read]);
+                }
+                let head = String::from_utf8_lossy(&head);
+                let target = head.split_whitespace().nth(1).unwrap();
+                let url = Url::parse(&format!("http://127.0.0.1{target}")).unwrap();
+                let params: HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(params["search"], "Wanted title"); assert_eq!(params["category"], "*");
+                assert_eq!(params["p"], expected_page.to_string());
+                let name = if expected_page == 11 { "Wanted title" } else { "Other title" };
+                let body = serde_json::json!({"js":{"total_items":11,"max_page_items":1,"data":[{"id":expected_page,"name":name}]}}).to_string();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let api_url = format!("http://127.0.0.1:{port}/server/load.php");
+        let sub: Subscription = serde_json::from_value(serde_json::json!({"id":987655,"name":"MAC search fixture","type":"mac","portalUrl":api_url,"macAddress":"00:1A:79:00:00:01","isDefault":false})).unwrap();
+        let key = mac_session_key(&sub);
+        mac_sessions().lock().unwrap().insert(key.clone(), (MacPortalSession { client: reqwest::Client::new(), api_url, token:"test".into(), mac:"00:1A:79:00:00:01".into() }, Instant::now()));
+        tauri::async_runtime::block_on(async {
+            let first = vod_items(&sub, "movie", "different-category", 1, false, "Wanted title").await.unwrap();
+            assert!(first.items.is_empty() && first.has_more); assert_eq!(first.next_page, Some(11));
+            let next = vod_items(&sub, "movie", "different-category", first.next_page.unwrap(), false, "Wanted title").await.unwrap();
+            assert_eq!(next.items.len(), 1); assert_eq!(next.items[0].name, "Wanted title"); assert!(!next.has_more);
+        });
+        upstream.join().unwrap(); mac_sessions().lock().unwrap().remove(&key);
+    }
+
+    #[test]
+    fn subscription_expiry_rejects_zero_and_invalid_dates() {
+        for raw in ["", "null", "None", "Unknown", "0000-00-00 00:00:00", "0000-00-00", "0000-01-01", "2026-00-01", "2026-01-00", "2026-13-01", "2026-02-29", "2026-04-31", "garbage", "-2", "999999999999999999"] {
+            assert_eq!(format_exp_date(raw.into()), None, "{raw}");
+        }
+        for raw in ["0", "-1", "Unlimited", " unlimited "] {
+            assert_eq!(format_exp_date(raw.into()).as_deref(), Some("Unlimited"), "{raw}");
+        }
+    }
+
+    #[test]
+    fn subscription_expiry_keeps_real_dates_and_timestamps() {
+        for raw in ["2030-01-01", "2030-01-01 12:34:56", "2030-01-01T23:59:59+02:00", "1893456000"] {
+            assert_eq!(format_exp_date(raw.into()).as_deref(), Some("2030-01-01"), "{raw}");
+        }
+        assert_eq!(format_exp_date("2028-02-29".into()).as_deref(), Some("2028-02-29"));
+        assert_eq!(format_exp_date("2020-01-01".into()).as_deref(), Some("2020-01-01"));
+    }
+
+    #[test]
+    fn subscription_expiry_ignores_placeholder_before_valid_portal_field() {
+        let payloads = [serde_json::json!({"js": {"end_date": "0000-00-00 00:00:00", "exp_date": "2030-01-01"}})];
+        assert_eq!(first_normalized_value(&payloads, &["end_date", "exp_date"], format_exp_date).as_deref(), Some("2030-01-01"));
+        let payloads = [serde_json::json!({"profile": {"end_date": "0000-00-00 00:00:00"}}), serde_json::json!({"account": [{"end_date": "2031-02-03"}]})];
+        assert_eq!(first_normalized_value(&payloads, &["end_date"], format_exp_date).as_deref(), Some("2031-02-03"));
+        // The shared field traversal still returns ordinary status/connection fields unchanged.
+        assert_eq!(first_value(&[serde_json::json!({"js": {"status": "Active", "active_cons": 2}})], &["active_cons"]).as_deref(), Some("2"));
+    }
 
     fn xmltv_time(dt: DateTime<Utc>) -> String {
         dt.format("%Y%m%d%H%M%S +0000").to_string()
@@ -1729,7 +1842,7 @@ mod bench {
                 };
                 println!("  {} categories", categories.len());
                 let Some(category) = categories.first() else { continue };
-                let page = match vod_items(&sub, kind, &category.id, 1, false).await {
+                let page = match vod_items(&sub, kind, &category.id, 1, false, "").await {
                     Ok(page) => page,
                     Err(e) => { println!("  items failed: {e}"); continue; }
                 };
