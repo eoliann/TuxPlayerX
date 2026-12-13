@@ -144,4 +144,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          gh release upload "$RELEASE_TAG" TuxPlayerX_amd64.deb TuxPlayerX_x86_64.rpm arch-output/* --clobber
+          python3 scripts/upload_release_assets.py --tag "$RELEASE_TAG" TuxPlayerX_amd64.deb TuxPlayerX_x86_64.rpm arch-output/*
