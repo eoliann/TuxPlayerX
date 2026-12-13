@@ -23,6 +23,16 @@ on:
         description: Only check that the bot can reach every configured chat (no message is sent)
         type: boolean
         default: false
+      destination_list:
+        description: Destination list to check or announce to (choose one to avoid resending to other lists)
+        type: choice
+        default: all
+        options:
+          - all
+          - TG_CHATS
+          - TG_CHATS_WINDOWS
+          - TG_CHATS_LINUX
+          - TG_CHATS_ANDROID
 
 permissions:
   contents: read
@@ -37,28 +47,19 @@ jobs:
       TG_CHATS_WINDOWS: ${{ secrets.TG_CHATS_WINDOWS }}
       TG_CHATS_LINUX: ${{ secrets.TG_CHATS_LINUX }}
       TG_CHATS_ANDROID: ${{ secrets.TG_CHATS_ANDROID }}
+      TG_DESTINATION_LIST: ${{ inputs.destination_list || 'all' }}
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Test notification routing (no network)
+        run: python3 -m unittest discover -s tests -p test_telegram_release.py
+
       - name: Check chats (dry run)
         if: ${{ inputs.dry_run }}
-        run: |
-          echo "Bot: @$(curl -sSg --max-time 30 "https://api.telegram.org/bot${TG_BOT_TOKEN}/getMe" | jq -r '.result.username // "unknown (token rejected)"')"
-          failed=0
-          for list in TG_CHATS TG_CHATS_WINDOWS TG_CHATS_LINUX TG_CHATS_ANDROID; do
-            IFS=',' read -r -a chats <<< "${!list}"
-            for item in "${chats[@]}"; do
-              item=$(xargs <<< "$item")
-              [ -z "$item" ] && continue
-              response=$(curl -sSg --max-time 30 "https://api.telegram.org/bot${TG_BOT_TOKEN}/getChat" -d "chat_id=${item%%:*}")
-              if jq -e '.ok' <<< "$response" > /dev/null 2>&1; then
-                echo "${list}: OK $(jq -r '.result | "\(.title) (\(.id))"' <<< "$response")$([[ "$item" == *:* ]] && echo " topic ${item##*:}")"
-              else
-                echo "::error::${list}: cannot reach ${item%%:*}: $(jq -r '.description // .' <<< "$response")"
-                failed=1
-              fi
-            done
-          done
-          exit $failed
+        run: python3 scripts/telegram_release.py --dry-run
 
       - name: Wait for the release packages
         if: ${{ !inputs.dry_run }}
@@ -80,72 +81,4 @@ jobs:
 
       - name: Send Telegram notifications
         if: ${{ !inputs.dry_run }}
-        run: |
-          if [ -z "$TG_BOT_TOKEN" ]; then
-            echo "::error::TG_BOT_TOKEN is not set."
-            exit 1
-          fi
-
-          release=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json name,url,assets)
-          name=$(jq -r '.name // empty' <<< "$release")
-          url=$(jq -r '.url' <<< "$release")
-          asset_url() { jq -r --arg n "$1" '.assets[] | select(.name == $n) | .url' <<< "$release"; }
-          link() { local u; u=$(asset_url "$1"); if [ -n "$u" ]; then printf '\n⬇️ <a href="%s">%s</a>' "$u" "$2"; fi; }
-
-          # message <title> <description> <download links>
-          message() {
-            printf '📢 <b>%s</b>\n<b>%s</b> (tag: <code>%s</code>)\n\n👉 %s\nCod gratuit și open source, fără reclame sau spyware.\n\n👉 <a href="%s">Mergi la pagina noii versiuni</a>%s' \
-              "$1" "${name:-$RELEASE_TAG}" "$RELEASE_TAG" "$2" "$url" "$3"
-          }
-
-          failed=0
-          sent=0
-          # send <comma-separated chats> <text>
-          send() {
-            local item args response
-            IFS=',' read -r -a chats <<< "$1"
-            for item in "${chats[@]}"; do
-              item=$(xargs <<< "$item")
-              [ -z "$item" ] && continue
-              args=(-d parse_mode=HTML -d disable_web_page_preview=true --data-urlencode "text=$2")
-              if [[ "$item" == *:* ]]; then
-                args+=(-d "chat_id=${item%%:*}" -d "message_thread_id=${item##*:}")
-              else
-                args+=(-d "chat_id=${item}")
-              fi
-              # -g: no URL globbing, so stray [ ] { } in the token cannot abort the run.
-              # A curl failure is reported for this chat and the remaining chats are still sent.
-              response=$(curl -sSg --max-time 30 "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" "${args[@]}") \
-                || response=$(jq -n --arg d "request failed (curl exit $?)" '{ok: false, description: $d}')
-              if jq -e '.ok' <<< "$response" > /dev/null 2>&1; then
-                echo "Sent to chat #$((++sent_count))"
-                sent=$((sent + 1))
-              else
-                echo "::warning::Sending to ${item} failed: $(jq -r '.description // .' <<< "$response" 2>/dev/null || head -c 200 <<< "$response")"
-                failed=1
-              fi
-            done
-          }
-
-          if [[ "$RELEASE_TAG" == android-* ]]; then
-            apk=$(link TuxPlayerX-android.apk 'Descarcă APK-ul')
-            text=$(message 'TuxPlayerX pentru Android are o nouă versiune!' \
-              'Player IPTV pentru telefoane, tablete și Android TV: liste M3U, abonamente MAC portal, ghid TV și catch-up.' "$apk")
-            send "$TG_CHATS_ANDROID" "$text"
-            send "$TG_CHATS" "$text"
-          else
-            exe=$(link TuxPlayerXSetup.exe 'Windows (.exe)')
-            linux="$(link TuxPlayerX_amd64.deb 'Linux Debian/Ubuntu/Mint (.deb)')$(link TuxPlayerX_x86_64.rpm 'Linux Fedora/openSUSE (.rpm)')"
-            send "$TG_CHATS_WINDOWS" "$(message 'TuxPlayerX pentru Windows are o nouă versiune!' \
-              'Player IPTV pentru Windows: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.' "$exe")"
-            send "$TG_CHATS_LINUX" "$(message 'TuxPlayerX pentru Linux are o nouă versiune!' \
-              'Player IPTV pentru Linux: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.' "$linux")"
-            send "$TG_CHATS" "$(message 'TuxPlayerX are o nouă versiune pe GitHub!' \
-              'Player IPTV pentru Linux și Windows: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.' "$exe$linux")"
-          fi
-
-          if [ "$sent" = 0 ] && [ "$failed" = 0 ]; then
-            echo "::error::No Telegram chats are configured for this release."
-            exit 1
-          fi
-          exit $failed
+        run: python3 scripts/telegram_release.py
