@@ -59,7 +59,20 @@ jobs:
 
       - name: Check chats (dry run)
         if: ${{ inputs.dry_run }}
-        run: python3 scripts/telegram_release.py --dry-run
+        env:
+          EXPECTED_ALL_CHAT: ${{ secrets.TG_AUDIT_EXPECTED_ALL_CHAT }}
+        run: |
+          python3 scripts/telegram_release.py --dry-run
+          python3 - <<'PY'
+          import os
+          from scripts.telegram_release import destinations
+          expected = os.environ.get('EXPECTED_ALL_CHAT')
+          assert expected, 'Expected comparison destination is missing'
+          targets = destinations(os.environ, 'v2.1.2', selected='TG_CHATS', dry_run=True)
+          print('Requested all-release group already configured:', any(d.chat_id == expected and d.topic is None for d in targets))
+          print('Requested all-release group has a topic-specific route:', any(d.chat_id == expected and d.topic is not None for d in targets))
+          print('Existing all-release destination count:', len(targets))
+          PY
 
       - name: Wait for the release packages
         if: ${{ !inputs.dry_run }}
