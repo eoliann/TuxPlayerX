@@ -3,7 +3,7 @@ import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { CheckCircle2, FolderOpen, Info, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import { Subscription, SubscriptionType } from '../../core/types';
 import { api, isTauriRuntime } from '../../core/api';
-import { cn, daysUntilExpiry, EXPIRY_WARNING_DAYS, formatConnections, maskMac } from '../../core/utils';
+import { cn, daysUntilExpiry, EXPIRY_WARNING_DAYS, formatConnections, formatExpiry, maskMac } from '../../core/utils';
 
 interface Props {
   onChanged: () => void;
@@ -195,7 +195,7 @@ export function SubscriptionsView({ onChanged, onStatus }: Props) {
                 <span className="rounded-full border border-white/10 px-3 py-1 text-xs font-black uppercase light:border-slate-200">{sub.type}</span>
               </div>
               <div className="mb-4 grid grid-cols-3 gap-3 text-xs">
-                <div className="rounded-2xl bg-black/20 p-3 light:bg-white"><div className="text-slate-500">Expires</div><div className={cn('font-bold', expiryClass(sub.expiresAt))}>{sub.expiresAt || 'Unknown'}</div></div>
+                <div className="rounded-2xl bg-black/20 p-3 light:bg-white"><div className="text-slate-500">Expires</div><div className={cn('font-bold', expiryClass(sub.expiresAt))}>{formatExpiry(sub.expiresAt)}</div></div>
                 <div className="rounded-2xl bg-black/20 p-3 light:bg-white"><div className="text-slate-500">Connections</div><div className="font-bold">{formatConnections(sub.activeConnections, sub.maxConnections)}</div></div>
                 <div className="rounded-2xl bg-black/20 p-3 light:bg-white"><div className="text-slate-500">Source</div><div className="font-bold uppercase">{sub.type}</div></div>
               </div>

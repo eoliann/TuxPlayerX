@@ -8,7 +8,7 @@ import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { VodView } from './components/VodView';
 import { AppSettings, Subscription } from '../core/types';
-import { daysUntilExpiry, EXPIRY_WARNING_DAYS } from '../core/utils';
+import { daysUntilExpiry, EXPIRY_WARNING_DAYS, formatExpiry } from '../core/utils';
 import { api } from '../core/api';
 import { useUpdateCheck } from '../core/useUpdateCheck';
 import { UpdateInfo } from '../core/types';
@@ -159,7 +159,7 @@ function App() {
                 <div className="font-black">Subscription expiring soon</div>
                 {expiring.map(({ sub, days }) => (
                   <div key={sub.id} className="mt-1 text-xs opacity-90">
-                    {sub.name}: {days < 0 ? `expired on ${sub.expiresAt}` : days === 0 ? 'expires today' : `expires in ${days} day${days === 1 ? '' : 's'} (${sub.expiresAt})`}
+                    {sub.name}: {days < 0 ? `expired on ${formatExpiry(sub.expiresAt)}` : days === 0 ? 'expires today' : `expires in ${days} day${days === 1 ? '' : 's'} (${formatExpiry(sub.expiresAt)})`}
                   </div>
                 ))}
                 <button onClick={() => { setActiveTab('subscriptions'); setExpiryDismissed(true); }} className="mt-2 text-xs font-bold underline">

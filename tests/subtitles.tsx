@@ -18,7 +18,13 @@ testWindow.__TAURI_INTERNALS__ = {
     switch (cmd) {
       case 'list_subscriptions': return state.noSubscriptions ? [] : [{ id: 1, name: 'Test source', type: 'xtream', isDefault: true }];
       case 'vod_categories': return [{ id: '1', name: 'Test category' }];
-      case 'vod_items': return { items: [{ id: '1', name: 'Test Movie', kind: 'movie', year: '2026' }], hasMore: false };
+      case 'vod_items': {
+        if (args.search === 'Wanted') return { items: [{ id: `wanted-${args.page}`, name: args.page === 11 ? 'Wanted second result' : 'Wanted movie on a later page', kind: 'movie' }], hasMore: args.page !== 11, nextPage: args.page === 11 ? null : 11 };
+        if (args.search === 'absent') return { items: [], hasMore: false };
+        if (args.search === 'empty batch') return args.page === 11 ? { items: [{ id: 'batch', name: 'empty batch found later', kind: 'movie' }], hasMore: false } : { items: [], hasMore: true, nextPage: 11 };
+        if (args.search === 'slow') { await new Promise(resolve => setTimeout(resolve, 1200)); return { items: [{ id: 'stale', name: 'Stale slow result', kind: 'movie' }], hasMore: false }; }
+        return { items: [{ id: '1', name: 'Test Movie', kind: 'movie', year: '2026' }], hasMore: false };
+      }
       case 'vod_details': return {};
       case 'resolve_vod_stream': if (state.offline) throw new Error('No internet'); return videoUrl;
       case 'download_list': return structuredClone(downloads);
@@ -182,6 +188,32 @@ async function run() {
   await click('Close');
   await click('Remove'); await click('Delete saved file');
   assert(downloads.length === 0, 'Offline files can be removed without contacting the provider');
+  state.noSubscriptions = false; state.offline = false;
+  root.unmount(); root = createRoot(document.getElementById('root')!); root.render(view());
+  await click('Test category');
+  await until(() => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('Test Movie')), 'catalogue');
+  const titleSearch = document.querySelector('[aria-label="Search titles"]') as HTMLInputElement;
+  value(titleSearch, 'Wanted');
+  await until(() => document.body.textContent?.includes('Wanted movie on a later page'), 'global search result');
+  const searched = calls.filter(c => c.cmd === 'vod_items' && c.args.search === 'Wanted').at(-1)!;
+  assert(searched.args.categoryId === '*' && searched.args.page === 1, 'Title search asks the provider for all categories and finds titles beyond the initially loaded page');
+  await click('Load more');
+  await until(() => document.body.textContent?.includes('Wanted second result'), 'more search results');
+  assert(calls.filter(c => c.cmd === 'vod_items' && c.args.search === 'Wanted').at(-1)?.args.page === 11, 'Search pagination follows the server cursor instead of repeating or skipping scanned pages');
+  await click('Clear');
+  await until(() => document.body.textContent?.includes('Test Movie'), 'cleared search');
+  assert(calls.filter(c => c.cmd === 'vod_items').at(-1)?.args.categoryId === '1', 'Clearing the title search restores the selected category');
+  value(titleSearch, 'empty batch');
+  await until(() => button('Load more') && document.body.textContent?.includes('No matching titles in this batch'), 'empty search batch');
+  await click('Load more');
+  await until(() => document.body.textContent?.includes('empty batch found later'), 'match after empty batch');
+  assert(true, 'Search can continue after an empty filtered portal page');
+  value(titleSearch, 'slow');
+  await until(() => calls.some(c => c.cmd === 'vod_items' && c.args.search === 'slow'), 'slow search started');
+  value(titleSearch, 'absent');
+  await until(() => document.body.textContent?.includes('No titles match your search'), 'new search');
+  await wait(1300);
+  assert(!document.body.textContent?.includes('Stale slow result'), 'Late responses from an older search do not overwrite the current results');
   testWindow.subtitleTest = { ok: true, checks };
 }
 run().catch(error => { testWindow.subtitleTest = { ok: false, error: String(error), checks }; console.error(error); });

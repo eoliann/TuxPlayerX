@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Subscription, SubscriptionType } from '../core/types';
 import { api } from '../core/api';
-import { cn, daysUntilExpiry, maskMac } from '../core/utils';
+import { cn, daysUntilExpiry, formatExpiry, maskMac } from '../core/utils';
 import { useBackHandler } from './useBackHandler';
 
 interface Props {
@@ -185,7 +185,7 @@ export function MobileSubscriptions({ onChanged, onStatus }: Props) {
                 </div>
                 <div className="mt-1 truncate text-xs text-slate-400">{sub.type === 'm3u' ? sub.url : `${sub.portalUrl} · ${maskMac(sub.macAddress)}`}</div>
                 {sub.expiresAt && (
-                  <div className={cn('mt-1 text-xs', days !== null && days <= 7 ? 'text-amber-300' : 'text-slate-400')}>Expires: {sub.expiresAt}</div>
+                  <div className={cn('mt-1 text-xs', days !== null && days <= 7 ? 'text-amber-300' : 'text-slate-400')}>Expires: {formatExpiry(sub.expiresAt)}</div>
                 )}
               </div>
               <span className="shrink-0 rounded-full border border-white/10 px-3 py-1 text-xs font-black uppercase light:border-slate-200">{sub.type}</span>

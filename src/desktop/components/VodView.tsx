@@ -60,6 +60,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
   const [downloadError, setDownloadError] = useState('');
   const [error, setError] = useState('');
   const requestSeq = useRef(0);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -104,15 +105,16 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
 
   const loadItems = async (pageNumber: number, force = false) => {
     if (!subId) return;
+    if (searchTimer.current) clearTimeout(searchTimer.current);
     const seq = ++requestSeq.current;
     setLoading(true);
     setError('');
     try {
-      const result = await api.vodItems(Number(subId), kind, categoryId, pageNumber, force);
+      const result = await api.vodItems(Number(subId), kind, search.trim() ? '*' : categoryId, pageNumber, force, search.trim());
       if (seq !== requestSeq.current) return;
       setItems((prev) => (pageNumber === 1 ? result.items : [...prev, ...result.items]));
       setHasMore(result.hasMore);
-      setPage(pageNumber);
+      setPage(result.nextPage ? result.nextPage - 1 : pageNumber);
       onStatus(`Loaded ${pageNumber === 1 ? result.items.length : 'more'} ${kind === 'movie' ? 'movies' : 'series'}.`);
     } catch (err) {
       if (seq === requestSeq.current) setError(String(err));
@@ -122,14 +124,18 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
   };
 
   useEffect(() => {
-    if (subId && categories.length > 0) loadItems(1).catch(() => undefined);
+    if (!subId || categories.length === 0) return;
+    ++requestSeq.current;
+    setItems([]);
+    setHasMore(false);
+    setLoading(true);
+    const timer = setTimeout(() => loadItems(1).catch(() => undefined), 350);
+    searchTimer.current = timer;
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categoryId, categories]);
+  }, [categoryId, categories, deferredSearch]);
 
-  const filteredItems = useMemo(() => {
-    const q = deferredSearch.trim().toLowerCase();
-    return q ? items.filter((item) => item.name.toLowerCase().includes(q)) : items;
-  }, [items, deferredSearch]);
+  const filteredItems = items;
 
   const filteredCategories = useMemo(() => {
     const q = categoryFilter.trim().toLowerCase();
@@ -273,21 +279,25 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
 
       <section className="relative flex min-h-0 flex-col rounded-[2rem] border border-white/10 bg-white/[0.04] p-4 light:border-slate-200 light:bg-white">
         {libraryVisible ? <DownloadLibrary entries={downloads} error={downloadError} busy={downloadBusy} onPlay={playDownload} onCancel={id => void removeDownload(id, true)} onDelete={id => void removeDownload(id, false)} /> : <>
-        <div className="mb-3 flex items-center gap-3">
+        <form className="mb-3 flex items-center gap-3" onSubmit={event => { event.preventDefault(); void loadItems(1); }}>
           <div className="relative flex-1">
             <Search className="absolute left-3 top-3 text-slate-500" size={16} />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Search ${kind === 'movie' ? 'movies' : 'series'}...`}
+              placeholder={`Search all ${kind === 'movie' ? 'movies' : 'series'} by title...`}
+              aria-label="Search titles"
+              maxLength={256}
               className="w-full rounded-xl border border-white/10 bg-slate-900 py-2.5 pl-10 pr-3 text-sm outline-none light:border-slate-200 light:bg-white"
             />
           </div>
+          <button type="submit" className="btn-secondary" disabled={!subId || loading}>Search</button>
+          {search && <button type="button" className="btn-secondary" onClick={() => setSearch('')}>Clear</button>}
           <span className="shrink-0 text-xs text-slate-500">{filteredItems.length} titles</span>
-          <button onClick={() => loadItems(1, true)} className="rounded-xl border border-white/10 p-2 hover:bg-white/10 light:border-slate-200" title="Reload from provider">
+          <button type="button" onClick={() => loadItems(1, true)} className="rounded-xl border border-white/10 p-2 hover:bg-white/10 light:border-slate-200" title="Reload from provider">
             <RefreshCw size={18} className={cn(loading && 'animate-spin')} />
           </button>
-        </div>
+        </form>
 
         {error ? (
           <div className="grid flex-1 place-items-center text-center text-sm text-slate-400">
@@ -303,12 +313,12 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
             subId={subId}
             resetKey={`${subId}|${kind}|${categoryId}|${deferredSearch}`}
             onOpen={openItem}
-            footer={hasMore && !deferredSearch ? (
+            footer={hasMore ? (
               <button onClick={() => loadItems(page + 1)} disabled={loading} className="btn-secondary mx-auto my-4">
                 {loading ? 'Loading...' : 'Load more'}
               </button>
             ) : null}
-            empty={loading ? 'Loading...' : 'No titles in this category.'}
+            empty={loading ? 'Searching titles...' : deferredSearch ? (hasMore ? 'No matching titles in this batch. Load more to continue searching.' : 'No titles match your search.') : 'No titles in this category.'}
           />
         )}
         </>}
@@ -518,9 +528,9 @@ function PosterGrid({ items, progress, subId, resetKey, footer, empty, onOpen }:
               }),
             )}
           </div>
-          {footer && <div className="flex justify-center">{footer}</div>}
         </>
       )}
+      {footer && <div className="flex justify-center">{footer}</div>}
     </div>
   );
 }

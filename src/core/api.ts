@@ -36,8 +36,8 @@ export const api = {
     invoke<Record<string, EpgGridItem[]>>('load_epg_grid', { channels, from, to }),
   resolveCatchupStream: (channel: Channel, start: number, stop: number) => invoke<string>('resolve_catchup_stream', { channel, start, stop }),
   vodCategories: (subscriptionId: number, kind: VodKind) => invoke<VodCategory[]>('vod_categories', { subscriptionId, kind }),
-  vodItems: (subscriptionId: number, kind: VodKind, categoryId: string, page = 1, force = false) =>
-    invoke<VodPage>('vod_items', { subscriptionId, kind, categoryId, page, force }),
+  vodItems: (subscriptionId: number, kind: VodKind, categoryId: string, page = 1, force = false, search = '') =>
+    invoke<VodPage>('vod_items', { subscriptionId, kind, categoryId, page, force, search }),
   vodDetails: (subscriptionId: number, item: VodItem) => invoke<VodDetails>('vod_details', { subscriptionId, item }),
   seriesInfo: (subscriptionId: number, item: VodItem) => invoke<SeriesInfo>('series_info', { subscriptionId, item }),
   resolveVodStream: (subscriptionId: number, request: VodPlayRequest) => invoke<string>('resolve_vod_stream', { subscriptionId, request }),

@@ -6,11 +6,13 @@ The Downloads library is local and does not require the provider's catalogue to 
 
 ## Supported sources
 
-The source must provide a complete HTTP/HTTPS video file with a positive Content-Length. MP4/MOV-family containers, MKV, WebM, AVI and MPEG-TS are recognized from the file contents. Native playback depends on the system WebView's codec support; use VLC for unsupported files.
+The source must provide a complete HTTP/HTTPS video file with a verifiable total size: Content-Length for HTTP 200, or Content-Range for HTTP 206. Both full-file and partial-content responses are supported. MP4/MOV-family containers, MKV, WebM, AVI and MPEG-TS are recognized from the file contents. Native playback depends on the system WebView's codec support; use VLC for unsupported files.
 
 HLS/DASH playlists cannot be saved by this implementation: saving the playlist would not save the video segments. Such sources, HTML error pages, empty files, HTTP errors, mismatched sizes and interrupted transfers are rejected and never marked ready offline. Two downloads can run at once; each file is limited to 100 GB. The library stores up to 1000 entries. The source must allow the transfer; the feature does not bypass encryption or access restrictions.
 
-Keep the application open until downloads finish. The UI shows bytes and percentage. Cancel stops the transfer and removes the partial file. A network failure, disk-full error or app exit leaves an entry explaining the failure. Downloads do not resume partial transfers in this version: remove the failed/cancelled entry and start again from the catalogue. Once complete, the file can be watched without internet or another provider login.
+Keep the application open until downloads finish. The UI shows bytes and percentage. A slow source has up to 120 seconds to send more data. Interrupted transfers reconnect automatically, with up to five consecutive attempts without progress. The app resumes through HTTP byte ranges and checks overlapping saved bytes, the original total size and available source validators before appending. Sources that serve successful bounded ranges continue without consuming the failure budget. If the source ignores Range, the file restarts safely rather than appending a second copy.
+
+Cancel stops the transfer and removes the partial file. A disk-full error, exhausted reconnection attempts or app exit leaves an entry explaining the failure. Partial transfers do not survive application exit or manual cancellation: remove the failed/cancelled entry and start again from the catalogue. Once complete, the file can be watched without internet or another provider login.
 
 ## Files and subtitles
 

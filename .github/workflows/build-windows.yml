@@ -38,6 +38,9 @@ jobs:
       - name: Test subtitle handling
         run: npm run test:subtitles
 
+      - name: Test subscription expiry
+        run: npm run test:expiry
+
       - name: Test backend
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
