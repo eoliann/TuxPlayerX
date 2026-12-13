@@ -173,6 +173,8 @@ def validate_snapshot(snapshot: dict) -> None:
     if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 1 or not isinstance(snapshot.get("assets"), list):
         raise DataError("Invalid API snapshot")
     timestamp(snapshot.get("observed_at"))
+    if not isinstance(snapshot.get("repository"), str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", snapshot["repository"]):
+        raise DataError("Invalid snapshot repository")
     seen = set()
     for asset in snapshot["assets"]:
         ident = integer(asset.get("id"), "asset id", 1)
@@ -193,6 +195,12 @@ def validate_state(state: dict, repository: str) -> None:
         if str(integer(asset.get("id"), "stored asset id", 1)) != ident or asset.get("platform") not in (*PLATFORMS, "auxiliary"):
             raise DataError("Invalid stored asset")
         integer(asset.get("max_count"), "stored maximum"); integer(asset.get("count"), "stored counter")
+        if type(asset.get("present")) is not bool or asset["count"] > asset["max_count"]:
+            raise DataError("Stored asset counters are inconsistent")
+        if timestamp(asset.get("first_seen_at")) > timestamp(asset.get("last_seen_at")) or timestamp(asset["last_seen_at"]) > timestamp(state["last_snapshot_at"]):
+            raise DataError("Stored asset timestamps are inconsistent")
+    baseline = state.get("baseline", {})
+    running = {key: integer(baseline.get(key), "baseline counter") for key in PLATFORMS}
     previous_date = ""
     for day in state["daily"]:
         try:
@@ -205,6 +213,11 @@ def validate_state(state: dict, repository: str) -> None:
         for key in ("totals", "increases"):
             for category in PLATFORMS:
                 integer(day.get(key, {}).get(category), "history counter")
+        running = {key: running[key] + day["increases"][key] for key in PLATFORMS}
+        if running != day["totals"]:
+            raise DataError("History totals do not reconcile with observed increases")
+    if running != totals(state["assets"]) or state["daily"][-1]["date"] != timestamp(state["last_snapshot_at"]).date().isoformat():
+        raise DataError("History and asset ledger do not reconcile")
 
 
 def apply_snapshot(previous: dict | None, snapshot: dict) -> dict:
@@ -345,6 +358,8 @@ def write_outputs(directory: Path, state: dict) -> None:
                                                      "message": str(info["observed_package_downloads"][category]), "color": "blue", "cacheSeconds": 300})
     legacy = directory / "history.json"
     if legacy.exists() and not (directory / "legacy-history.json").exists():
+        if legacy.stat().st_size > LIMIT:
+            raise DataError("Legacy history exceeds the archive size limit")
         files["legacy-history.json"] = legacy.read_bytes()
     # Render/validate everything before replacing any output. Git publishes the complete set atomically.
     for name, content in files.items():
