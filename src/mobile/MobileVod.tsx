@@ -1,6 +1,9 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeft, Clapperboard, Film, Play, RefreshCw, Search, Star, Tv } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ArrowLeft, Clapperboard, Download, Film, Play, RefreshCw, Search, Star, Tv } from 'lucide-react';
 import { SeriesEpisode, SeriesInfo, Subscription, VodCategory, VodDetails, VodItem, VodKind, VodPlayRequest } from '../core/types';
+import type { SubtitleContext } from '../core/subtitles';
+import { type DownloadEntry } from '../core/downloads';
+import { DownloadLibrary } from '../core/components/DownloadLibrary';
 import { api } from '../core/api';
 import { cn } from '../core/utils';
 import { formatClock, loadProgress, progressKey } from '../core/vodProgress';
@@ -28,12 +31,35 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
   const [categories, setCategories] = useState<VodCategory[]>([]);
   const [categoryId, setCategoryId] = useState(ALL_CATEGORIES);
   const [items, setItems] = useState<VodItem[]>([]);
-  const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const deferredSearch = useDeferredValue(search);
+  const [query, setQuery] = useState('');
+  const [nextPage, setNextPage] = useState(2);
+  const [library, setLibrary] = useState(false);
+  const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
+  const [downloadError, setDownloadError] = useState('');
+  const [busy, setBusy] = useState('');
+  useBackHandler(library, () => setLibrary(false));
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 350);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    const poll = async () => {
+      if (pending) return;
+      pending = true;
+      try { const list = await api.downloadList(); if (active) setDownloads(list); }
+      catch (error) { if (active) setDownloadError(String(error)); }
+      finally { pending = false; }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 1500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
   const [selected, setSelected] = useState<VodItem | null>(null);
   const [playback, setPlayback] = useState<VodPlayback | null>(null);
   const requestSeq = useRef(0);
@@ -50,14 +76,16 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
 
   useEffect(() => {
     if (subscriptionId == null) return;
-    const seq = ++requestSeq.current;
+    ++requestSeq.current;
+    let active = true;
     setCategories([]);
     setCategoryId(ALL_CATEGORIES);
     setItems([]);
     setError('');
     api.vodCategories(subscriptionId, kind)
-      .then((list) => seq === requestSeq.current && setCategories(list))
-      .catch((err) => seq === requestSeq.current && setError(String(err)));
+      .then((list) => active && setCategories(list))
+      .catch((err) => active && setError(String(err)));
+    return () => { active = false; };
   }, [subscriptionId, kind]);
 
   const loadItems = async (pageNumber: number, force = false) => {
@@ -66,11 +94,11 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
     setLoading(true);
     setError('');
     try {
-      const result = await api.vodItems(subscriptionId, kind, categoryId, pageNumber, force);
+      const result = await api.vodItems(subscriptionId, kind, query ? ALL_CATEGORIES : categoryId, pageNumber, force, query);
       if (seq !== requestSeq.current) return;
       setItems((prev) => (pageNumber === 1 ? result.items : [...prev, ...result.items]));
       setHasMore(result.hasMore);
-      setPage(pageNumber);
+      setNextPage(result.nextPage ?? pageNumber + 1);
     } catch (err) {
       if (seq === requestSeq.current) setError(String(err));
     } finally {
@@ -81,20 +109,16 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
   useEffect(() => {
     if (subscriptionId != null && categories.length > 0) loadItems(1).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categoryId, categories]);
+  }, [categoryId, categories, query]);
 
-  const filtered = useMemo(() => {
-    const query = deferredSearch.trim().toLowerCase();
-    return query ? items.filter((item) => item.name.toLowerCase().includes(query)) : items;
-  }, [items, deferredSearch]);
-
-  const play = async (title: string, request: VodPlayRequest) => {
+  const play = async (title: string, request: VodPlayRequest, context: SubtitleContext) => {
     if (subscriptionId == null) return;
     try {
       const url = await api.resolveVodStream(subscriptionId, request);
       const direct = await api.prepareDirectStream(url);
       setPlayback({
         title,
+        context, request, subscriptionId,
         url: direct.url,
         format: direct.format,
         key: progressKey(subscriptionId, request.kind, request.id, request.episodeNumber),
@@ -104,12 +128,39 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
     }
   };
 
-  if (subscriptions.length === 0) {
-    return <div className="p-8 text-center text-sm text-slate-400">Add a subscription to browse movies and series.</div>;
+  const startDownload = async (title: string, request: VodPlayRequest, context: SubtitleContext) => {
+    if (subscriptionId == null) return;
+    setBusy('start');
+    try {
+      const entry = await api.downloadStart({ subscriptionId, title, request, context, subtitleId: null, subtitleLabel: '', subtitleDelay: 0 });
+      setDownloads(old => [entry, ...old.filter(item => item.id !== entry.id)]);
+      onStatus('Download started. Keep TuxPlayerX open until it finishes.');
+    } catch (error) { onStatus(String(error)); }
+    finally { setBusy(''); }
+  };
+  const removeDownload = async (id: string, cancel: boolean) => {
+    setBusy(id);
+    try { await (cancel ? api.downloadCancel(id) : api.downloadDelete(id)); setDownloads(await api.downloadList()); setDownloadError(''); }
+    catch (error) { setDownloadError(String(error)); }
+    finally { setBusy(''); }
+  };
+  const playOffline = async (entry: DownloadEntry) => {
+    setBusy(entry.id);
+    try {
+      const saved = await api.downloadPlay(entry.id);
+      setPlayback({ title: entry.title, key: entry.sourceKey, context: entry.context, url: saved.stream.url, format: saved.stream.format, downloadId: entry.id, subtitle: saved.subtitle, subtitleLabel: saved.entry.subtitleLabel, subtitleDelay: saved.entry.subtitleDelay });
+    } catch (error) { setDownloadError(String(error)); }
+    finally { setBusy(''); }
+  };
+
+  if (subscriptions.length === 0 && !library) {
+    return <div className="p-8 text-center text-sm text-slate-400">Add a subscription to browse movies and series.<button className="btn-secondary mt-4" onClick={() => setLibrary(true)}>Downloads ({downloads.length})</button></div>;
   }
 
   return (
     <div className="flex h-full flex-col">
+      <button type="button" className="btn-secondary m-3 shrink-0" onClick={() => setLibrary(!library)}><Download size={18} /> {library ? 'Back to catalogue' : `Downloads (${downloads.length})`}</button>
+      {library ? <div className="flex min-h-0 flex-1 p-3"><DownloadLibrary entries={downloads} error={downloadError} busy={busy} onPlay={playOffline} onCancel={id => void removeDownload(id, true)} onDelete={id => void removeDownload(id, false)} /></div> : <>
       <div className="space-y-2 border-b border-white/10 p-3 light:border-slate-200">
         <div className="flex gap-2">
           <select value={subscriptionId ?? ''} onChange={(e) => setSubscriptionId(Number(e.target.value))} className="field min-w-0 flex-1" aria-label="Subscription">
@@ -159,15 +210,18 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
       ) : (
         <PosterGrid
           subscriptionId={subscriptionId ?? 0}
-          items={filtered}
-          resetKey={`${subscriptionId}|${kind}|${categoryId}|${deferredSearch}`}
+          items={items}
+          resetKey={`${subscriptionId}|${kind}|${categoryId}|${query}`}
           loading={loading}
           onOpen={setSelected}
           onNearEnd={() => {
-            if (hasMore && !loading && !deferredSearch) loadItems(page + 1).catch(() => undefined);
+            if (hasMore && !loading) loadItems(nextPage).catch(() => undefined);
           }}
         />
       )}
+
+      {hasMore && <button className="btn-secondary m-3" disabled={loading} onClick={() => void loadItems(nextPage)}>Load more titles</button>}
+      </>}
 
       {selected && subscriptionId != null && (
         <VodDetailsSheet
@@ -175,11 +229,13 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
           item={selected}
           onClose={() => setSelected(null)}
           onPlay={play}
+          onDownload={startDownload}
+          downloading={Boolean(busy)}
           playbackKey={playback?.key}
         />
       )}
 
-      {playback && <MobileVodPlayer playback={playback} onClose={() => setPlayback(null)} onStatus={onStatus} />}
+      {playback && <MobileVodPlayer key={playback.key} playback={playback} onClose={() => setPlayback(null)} onStatus={onStatus} />}
     </div>
   );
 }
@@ -224,7 +280,7 @@ function PosterGrid({ subscriptionId, items, resetKey, loading, onOpen, onNearEn
   useEffect(() => {
     if (rowCount > 0 && lastRow >= rowCount - 1) onNearEnd();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastRow, rowCount]);
+  }, [lastRow, rowCount, loading]);
 
   const progress = useMemo(loadProgress, [items]);
   const visible = items.slice(firstRow * columns, lastRow * columns);
@@ -271,10 +327,12 @@ interface DetailsProps {
   item: VodItem;
   playbackKey?: string;
   onClose: () => void;
-  onPlay: (title: string, request: VodPlayRequest) => void;
+  onPlay: (title: string, request: VodPlayRequest, context: SubtitleContext) => void;
+  onDownload: (title: string, request: VodPlayRequest, context: SubtitleContext) => void;
+  downloading: boolean;
 }
 
-function VodDetailsSheet({ subscriptionId, item, playbackKey, onClose, onPlay }: DetailsProps) {
+function VodDetailsSheet({ subscriptionId, item, playbackKey, onClose, onPlay, onDownload, downloading }: DetailsProps) {
   const [details, setDetails] = useState<VodDetails | null>(null);
   const [series, setSeries] = useState<SeriesInfo | null>(null);
   const [seasonIndex, setSeasonIndex] = useState(0);
@@ -297,14 +355,14 @@ function VodDetailsSheet({ subscriptionId, item, playbackKey, onClose, onPlay }:
   const movieSaved = progress[progressKey(subscriptionId, 'movie', item.id)];
   const season = series?.seasons[seasonIndex];
 
-  const playEpisode = (episode: SeriesEpisode) =>
-    onPlay(`${item.name} · ${episode.title}`, {
+  const playEpisode = (episode: SeriesEpisode, download = false) =>
+    (download ? onDownload : onPlay)(`${item.name} · ${episode.title}`, {
       kind: 'episode',
       id: episode.id,
       extension: episode.extension,
       cmd: episode.cmd,
       episodeNumber: episode.cmd ? episode.number : null,
-    });
+    }, { query: item.name, season: season?.number, episode: episode.number });
 
   return (
     <div data-nav-scope className="fixed inset-0 z-40 overflow-y-auto bg-slate-950 light:bg-slate-100" style={safePadding('1rem')}>
@@ -328,14 +386,14 @@ function VodDetailsSheet({ subscriptionId, item, playbackKey, onClose, onPlay }:
           {details?.cast && <p className="mt-1 line-clamp-2 text-xs text-slate-500">Cast: {details.cast}</p>}
 
           {item.kind === 'movie' && (
-            <button
+            <div><button
               ref={playRef}
               type="button"
-              onClick={() => onPlay(item.name, { kind: 'movie', id: item.id, extension: item.extension, cmd: item.cmd })}
+              onClick={() => onPlay(item.name, { kind: 'movie', id: item.id, extension: item.extension, cmd: item.cmd }, { query: item.name })}
               className="btn-primary mt-4"
             >
               <Play size={18} fill="currentColor" /> {movieSaved ? `Resume from ${formatClock(movieSaved.time)}` : 'Play'}
-            </button>
+            </button><button className="btn-secondary mt-3 ml-2" disabled={downloading} onClick={() => onDownload(item.name, { kind: 'movie', id: item.id, extension: item.extension, cmd: item.cmd }, { query: item.name })}><Download size={18} /> Download for later</button></div>
           )}
         </div>
       </div>
@@ -363,8 +421,7 @@ function VodDetailsSheet({ subscriptionId, item, playbackKey, onClose, onPlay }:
                 {season?.episodes.map((episode) => {
                   const saved = progress[progressKey(subscriptionId, 'episode', episode.id, episode.cmd ? episode.number : null)];
                   return (
-                    <button
-                      key={episode.id}
+                    <div key={episode.id} className="flex gap-2"><button
                       type="button"
                       onClick={() => playEpisode(episode)}
                       className="flex w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-left light:border-slate-200 light:bg-white"
@@ -380,7 +437,7 @@ function VodDetailsSheet({ subscriptionId, item, playbackKey, onClose, onPlay }:
                       </span>
                       {episode.duration && <span className="shrink-0 text-xs text-slate-500">{episode.duration}</span>}
                       <Play size={16} className="shrink-0 text-cyan-300" />
-                    </button>
+                    </button><button className="btn-secondary shrink-0" disabled={downloading} aria-label={`Download ${episode.title} for later`} onClick={() => playEpisode(episode, true)}><Download size={18} /></button></div>
                   );
                 })}
                 {season?.episodes.length === 0 && <div className="text-sm text-slate-500">No episodes in this season.</div>}

@@ -323,8 +323,8 @@ async fn refresh_m3u_info(sub: &Subscription) -> anyhow::Result<SubscriptionInfo
         });
     }
     let url = Url::parse(source)?;
-    let username = sub.username.clone().or_else(|| query_value(&url, "username"));
-    let password = sub.password.clone().or_else(|| query_value(&url, "password"));
+    let username = sub.username.clone().filter(|value| !value.trim().is_empty()).or_else(|| query_value(&url, "username"));
+    let password = sub.password.clone().filter(|value| !value.trim().is_empty()).or_else(|| query_value(&url, "password"));
     let username = username.ok_or_else(|| anyhow::anyhow!("Cannot detect username in M3U URL"))?;
     let password = password.ok_or_else(|| anyhow::anyhow!("Cannot detect password in M3U URL"))?;
     let base = format!("{}://{}", url.scheme(), url.host_str().unwrap_or_default());
@@ -1498,6 +1498,68 @@ fn format_exp_date(raw: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Opt-in provider check using a selected local subscription. Reads the database without
+    /// changing it and never prints credentials, addresses, names or remote error bodies.
+    /// Set TUXPLAYERX_DIAG_DB, TUXPLAYERX_DIAG_SUB_ID and TUXPLAYERX_DIAG_EXPECTED_EXPIRY.
+    #[test]
+    #[ignore]
+    fn real_subscription_expiry_report() {
+        let path = std::env::var("TUXPLAYERX_DIAG_DB").expect("Set diagnostic database path");
+        let id: i64 = std::env::var("TUXPLAYERX_DIAG_SUB_ID").expect("Set subscription id").parse().unwrap();
+        let expected = std::env::var("TUXPLAYERX_DIAG_EXPECTED_EXPIRY").expect("Set expected ISO expiry date");
+        let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).expect("Could not open database read-only");
+        let sub = db.query_row("SELECT type,url,portal_url,mac_address,username,password FROM subscriptions WHERE id=?1", [id], |row| {
+            let mut value = serde_json::json!({"name":"Diagnostic subscription","type":row.get::<_, String>(0)?,"isDefault":false});
+            for (index, key) in ["url", "portalUrl", "macAddress", "username", "password"].iter().enumerate() {
+                let raw: Option<String> = row.get(index + 1)?;
+                value[*key] = crate::secret_store::unprotect_opt(raw).into();
+            }
+            Ok(serde_json::from_value::<Subscription>(value).expect("Invalid subscription record"))
+        }).expect("Subscription not found");
+        drop(db);
+        let result = tauri::async_runtime::block_on(refresh_info(&sub));
+        let Ok(info) = result else { panic!("Provider information check failed; remote details withheld"); };
+        assert_eq!(info.expires_at.as_deref(), Some(expected.as_str()));
+        println!("Provider expiry verified: {expected}. Local subscription database unchanged.");
+    }
+
+    #[test]
+    fn m3u_expiry_uses_url_credentials_when_separate_fields_are_empty() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let upstream = std::thread::spawn(move || {
+            for expected_user in ["url-user", "url-user", "explicit-user"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut head = Vec::new();
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let mut buffer = [0_u8; 4096]; let read = stream.read(&mut buffer).unwrap();
+                    if read == 0 { break; } head.extend_from_slice(&buffer[..read]);
+                }
+                let head = String::from_utf8_lossy(&head);
+                let target = head.split_whitespace().nth(1).unwrap();
+                let url = Url::parse(&format!("http://127.0.0.1{target}")).unwrap();
+                let params: HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(url.path(), "/player_api.php");
+                assert_eq!(params["username"], expected_user);
+                assert_eq!(params["password"], if expected_user == "url-user" { "url-pass" } else { "explicit-pass" });
+                let timestamp = NaiveDate::from_ymd_opt(2027, 12, 19).unwrap().and_hms_opt(21, 0, 0).unwrap().and_utc().timestamp().to_string();
+                let body = serde_json::json!({"user_info":{"auth":1,"status":"Active","exp_date":timestamp,"active_cons":"0","max_connections":"1"}}).to_string();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let mut sub: Subscription = serde_json::from_value(serde_json::json!({"name":"Expiry fixture","type":"m3u","url":format!("http://127.0.0.1:{port}/get.php?username=url-user&password=url-pass"),"username":"","password":"","isDefault":false})).unwrap();
+        tauri::async_runtime::block_on(async {
+            for credentials in [("", ""), ("  ", "\t"), ("explicit-user", "explicit-pass")] {
+                sub.username = Some(credentials.0.into()); sub.password = Some(credentials.1.into());
+                let info = refresh_info(&sub).await.unwrap();
+                assert_eq!(info.expires_at.as_deref(), Some("2027-12-19"));
+                assert_eq!(info.status, "Active"); assert_eq!(info.max_connections, Some(1));
+            }
+        });
+        upstream.join().unwrap();
+    }
 
     #[test]
     fn vod_title_search_uses_the_whole_catalogue_not_the_selected_category() {

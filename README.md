@@ -118,8 +118,8 @@ It is built with **React**, **TypeScript**, **Tailwind CSS**, **Tauri v2** and a
 - Full TV guide grid (press G) with click-to-watch
 - Catch-up / TV archive: replay past programmes on channels where the provider keeps an archive (Xtream `tv_archive` or M3U `catchup` attributes)
 - Audio track and subtitle selection (A / C keys), with the preferred language remembered
-- Desktop Movies & Series: OpenSubtitles search (Romanian by default, optional account login), local SRT import, subtitle delay and subtitle handoff to VLC. [Setup and API key instructions](docs/subtitles.md).
-- Desktop offline downloads for complete VOD files: progress, cancellation, a local library, saved subtitles and offline playback with resume. [Downloads guide](docs/downloads.md).
+- Movies & Series on desktop and Android: OpenSubtitles search (Romanian by default, optional account login), local SRT import and subtitle delay. Desktop also supports subtitle handoff to VLC. [Setup and API key instructions](docs/subtitles.md).
+- Offline downloads on desktop and Android for complete VOD files: progress, cancellation, a local library, saved subtitles and offline playback with resume. [Downloads guide](docs/downloads.md).
 - Desktop title search across the selected subscription's movie/series catalogue, with provider search and paginated results for MAC portals.
 - Volume and mute remembered between sessions
 - Subscription expiry warning (7 days before) with automatic info refresh

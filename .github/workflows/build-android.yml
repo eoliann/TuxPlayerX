@@ -96,6 +96,23 @@ jobs:
           cp "$apk" TuxPlayerX-android.apk
           echo "Built $apk"
 
+      - name: Verify APK version, signatures and architectures
+        run: |
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          "$tools/apksigner" verify --verbose --print-certs TuxPlayerX-android.apk
+          "$tools/aapt" dump badging TuxPlayerX-android.apk > "$RUNNER_TEMP/apk-badging.txt"
+          python3 - <<'PY'
+          import json, os, re, zipfile
+          expected = json.load(open('src-tauri/tauri.android.conf.json'))['version']
+          badging = open(os.environ['RUNNER_TEMP'] + '/apk-badging.txt').read()
+          package = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
+          assert package and package[1] == 'com.eoliann.tuxplayerx' and package[3] == expected, 'Unexpected APK package or version'
+          with zipfile.ZipFile('TuxPlayerX-android.apk') as apk:
+              abis = {name.split('/')[1] for name in apk.namelist() if name.startswith('lib/') and name.endswith('.so')}
+          assert {'arm64-v8a', 'armeabi-v7a', 'x86_64'} <= abis, f'Missing architectures: {abis}'
+          print(f'Verified Android {expected}, versionCode {package[2]}, ABIs: {sorted(abis)}')
+          PY
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: TuxPlayerX-android
