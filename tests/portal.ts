@@ -2,7 +2,7 @@
 const checks: string[] = [];
 const calls: { route: string; body: Record<string, unknown> }[] = [];
 type Line = { id:string;name:string;kind:string;healthStatus?:string;healthCheckedAt?:number;healthChannelCount?:number };
-const state = { lines: [] as Line[], loggedIn: false, devices: [] as { id: string; name: string; platform: string; lastSeen: number }[], commands: [] as { id: string; name: string; kind: string; status: string; createdAt: number; healthStatus?: string; healthCheckedAt?: number }[] };
+const state = { hangNext: false, lines: [] as Line[], loggedIn: false, devices: [] as { id: string; name: string; platform: string; lastSeen: number }[], commands: [] as { id: string; name: string; kind: string; status: string; createdAt: number; healthStatus?: string; healthCheckedAt?: number }[] };
 window.fetch = async (input, init) => {
   const url = new URL(String(input)); const route = url.searchParams.get('route')!;
   const body = init?.body ? JSON.parse(String(init.body)) : {};
@@ -17,9 +17,9 @@ window.fetch = async (input, init) => {
   if (route === 'devices') return response({ devices: state.devices });
   if (route === 'lines') return response({ lines: state.lines, legacyCount: 0 });
   if (route === 'line/save') { const sub=body.subscription; state.lines.unshift({id:'independent',name:sub.name,kind:sub.type});return response({id:'independent'},201); }
-  if (route === 'line/check') { const line=state.lines.find(item=>item.id===body.id)!;line.healthStatus='checking';await wait(800);line.healthStatus=line.kind==='mac'?'unavailable':'functional';line.healthCheckedAt=Date.now()/1000;line.healthChannelCount=3;return response({health:{status:line.healthStatus}}); }
+  if (route === 'line/check') { if(state.hangNext){state.hangNext=false;return new Promise((_resolve,reject)=>init!.signal!.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));} const line=state.lines.find(item=>item.id===body.id)!;line.healthStatus='checking';await wait(800);line.healthStatus=line.kind==='mac'?'unavailable':'functional';line.healthCheckedAt=Date.now()/1000;line.healthChannelCount=3;return response({health:{status:line.healthStatus,channelCount:3}}); }
   if (route === 'line/remove') {state.lines=state.lines.filter(item=>item.id!==body.id);return response({ok:true});}
-  if (route === 'commands') return response({ commands: state.commands });
+  if (route === 'commands') return response({ commands: state.commands.filter(item=>!['delete_pending','deleted'].includes(item.status)), pendingDeletions: state.commands.filter(item=>item.status==='delete_pending').length });
   if (route === 'pair') { state.devices = [{ id: 'a'.repeat(32), name: 'Living room TV', platform: 'android', lastSeen: Date.now() / 1000 }]; return response({ ok: true }); }
   if (route === 'queue') { const sub = body.subscription; state.lines.unshift({id:String(state.lines.length+1),name:sub.name,kind:sub.type}); state.commands.unshift({ id: String(state.commands.length + 1), name: sub.name, kind: sub.type, status: 'pending', createdAt: Date.now() / 1000 }); return response({ id: '1' }, 201); }
   if (route === 'cancel') { state.commands.find(item => item.id === body.id)!.status = 'cancelled'; return response({ ok: true }); }
@@ -30,6 +30,8 @@ window.fetch = async (input, init) => {
   if (route === 'logout') { state.loggedIn = false; return response({ ok: true }); }
   throw new Error('Unexpected mocked route');
 };
+const nativeTimeout=window.setTimeout.bind(window);
+window.setTimeout=((handler:TimerHandler,delay?:number,...args:unknown[])=>nativeTimeout(handler,delay===25000&&state.hangNext?300:delay,...args)) as typeof window.setTimeout;
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function until<T>(read: () => T, label: string): Promise<NonNullable<T>> {
   for (let i = 0; i < 100; i++) { const result = read(); if (result) return result as NonNullable<T>; await wait(50); }
@@ -58,6 +60,13 @@ async function run() {
   assert(document.body.textContent?.includes('Se verifică…'), 'Line check displays progress without reloading the page');
   await until(()=>document.body.textContent?.includes('Funcțională'),'independent automatic result');
   assert(!calls.filter(item=>item.route==='line/check').at(-1)!.body.deviceId,'Independent line checks require no device identifier');
+  assert(!button('Verifică toate liniile'), 'Only explicit per-line verification is offered');
+  state.hangNext=true;await click('Verifică acum');
+  await until(()=>document.body.textContent?.includes('a depășit 25 de secunde'),'finite check timeout');
+  assert(!button('Verifică acum')!.disabled,'A stalled check ends with an error and re-enables manual verification');
+  const checksAfterTimeout=calls.filter(item=>item.route==='line/check').length;const loadsAfterTimeout=calls.filter(item=>item.route==='lines').length;
+  await wait(1200);
+  assert(calls.filter(item=>item.route==='line/check').length===checksAfterTimeout&&calls.filter(item=>item.route==='lines').length===loadsAfterTimeout,'Idle catalogue never polls or retries checks automatically');
   await click('Șterge linia din platformă');await click('Confirmă ștergerea liniei');
   await until(()=>!document.body.textContent?.includes('Independent line'),'platform line removed');
   assert(!calls.some(item=>item.route==='delete-subscription'),'Removing an independent platform line does not issue device deletion commands');
@@ -78,10 +87,12 @@ async function run() {
   value(document.querySelector('input[placeholder="00:1A:79:12:34:56"]')!, '00:1a:79:00:00:01'); await wait(40); await click('Trimite către Living room TV');
   assert((calls.filter(item => item.route === 'queue').at(-1)!.body.subscription as { macAddress: string }).macAddress === '00:1A:79:00:00:01', 'Portal and provider MAC are submitted together');
   await until(()=>button('Verifică acum'),'catalogue receives sent lines');
-  await click('Verifică toate liniile');
+  await click('Verifică acum');
   await until(()=>document.body.textContent?.includes('Indisponibilă la verificare'),'automatic first result');
-  await until(()=>document.body.textContent?.includes('Funcțională'),'automatic batch results');
-  assert(calls.filter(item=>item.route==='line/check').length===3,'Bulk verification displays independent results automatically without navigation or refresh');
+  assert(!document.querySelector('.line-catalog article:last-of-type')?.textContent?.includes('Funcțională'),'Checking one line does not start another line');
+  const remaining=Array.from(document.querySelectorAll<HTMLButtonElement>('.line-catalog article')).find(row=>row.textContent?.includes('My M3U'))!.querySelector<HTMLButtonElement>('button')!;remaining.click();
+  await until(()=>document.body.textContent?.includes('Funcțională'),'second manual result');
+  assert(calls.filter(item=>item.route==='line/check').length===4,'Each line is checked only after its own button is pressed and shows its result without refresh');
   assert(document.body.textContent?.includes('Ultima verificare:'),'Health result includes last-check time');
   const filter=document.querySelector<HTMLSelectElement>('[aria-label="Filtrează liniile din platformă"]')!;
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value')!.set!.call(filter,'unavailable');filter.dispatchEvent(new Event('change',{bubbles:true}));await wait(100);
@@ -89,11 +100,11 @@ async function run() {
   await click('Șterge abonamentul');
   assert(!calls.some(item => item.route === 'delete-subscription') && document.body.textContent?.includes('Videoclipurile descărcate rămân salvate'), 'Deletion requires confirmation and explains offline videos are retained');
   await click('Confirmă ștergerea');
-  assert(document.body.textContent?.includes('Ștergere în așteptare'), 'Deletion remains pending until device acknowledgement');
+  assert(!document.querySelector('.device-content .history')?.textContent?.includes('My MAC portal'),'Deletion removes the portal entry immediately while device is offline');
+  assert(document.body.textContent?.includes('se aplică automat când dispozitivul se conectează'),'Deletion needs no approval in the application');
+  await wait(1100);
+  assert(!document.querySelector('.device-content .history')?.textContent?.includes('My MAC portal'),'Pending device deletion cannot reappear in portal history');
   state.commands[0].status = 'deleted';
-  await until(() => document.body.textContent?.includes('Șters de pe dispozitiv'), 'deletion acknowledged');
-  await click('Elimină din istoric'); await click('Confirmă eliminarea din istoric');
-  assert(!document.querySelector('.device-content .history')?.textContent?.includes('My MAC portal'), 'Acknowledged deletion can be removed from portal history');
   state.devices[0].name = '<img src=x onerror="window.__portalXss=1">';
   document.querySelector<HTMLButtonElement>('[aria-label="Actualizează dispozitivele"]')!.click(); await wait(150);
   assert(document.body.textContent?.includes('<img src=x') && !document.querySelector('img[onerror]') && !(window as unknown as { __portalXss?: number }).__portalXss, 'Untrusted device names render as text and cannot inject event handlers');
