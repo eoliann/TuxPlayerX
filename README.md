@@ -10,19 +10,29 @@
 ![Release Date](https://img.shields.io/github/release-date/eoliann/TuxPlayerX?style=plastic)
 ![Last Commit](https://img.shields.io/github/last-commit/eoliann/TuxPlayerX?style=plastic)
 
-![Windows downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Feoliann%2FTuxPlayerX%2Fdownloads-data%2Fbadge-windows.json&style=plastic)
-![Linux downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Feoliann%2FTuxPlayerX%2Fdownloads-data%2Fbadge-linux.json&style=plastic)
-![Android downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Feoliann%2FTuxPlayerX%2Fdownloads-data%2Fbadge-android.json&style=plastic)
-![Application packages downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Feoliann%2FTuxPlayerX%2Fdownloads-data%2Fbadge-total.json&style=plastic)
+![Latest Windows Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/latest/TuxPlayerXSetup.exe?style=plastic)
+![Windows Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/TuxPlayerXSetup.exe?style=plastic)
+
+![Latest DEB Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/latest/TuxPlayerX_amd64.deb?style=plastic)
+![DEB Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/TuxPlayerX_amd64.deb?style=plastic)
+
+![Latest RPM Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/latest/TuxPlayerX_x86_64.rpm?style=plastic)
+![RPM Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/TuxPlayerX_x86_64.rpm?style=plastic)
+
+![Latest RPM Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/latest/TuxPlayerX-android.apk??style=plastic)
+![Android Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/TuxPlayerX-android.apk?style=plastic)
+
+
+![Total Downloads](https://img.shields.io/github/downloads/eoliann/TuxPlayerX/total?style=plastic)
 
 ![OS](https://img.shields.io/badge/OS-Linux_&_Windows_&_Android-blue?style=plastic)
 ![Lang](https://img.shields.io/badge/Lang-Python-magenta?style=plastic)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=plastic)](LICENSE.md)
 
-Package file-download counters, not unique users or installs. Auxiliary files and the portal archive are excluded. Retired asset observations are retained. The initial counter baseline is not assigned retroactively to months or years. [Method, limitations and update status](docs/download-statistics.md).
-
 <details open>
 <summary><b>Application package downloads · Windows / Linux / Android</b></summary>
+
+These charts count application package files separately for Windows, Linux and Android. The initial counter baseline is excluded from monthly and yearly increases. [Chart method and limitations](docs/download-statistics.md).
 
 <img src="https://raw.githubusercontent.com/eoliann/TuxPlayerX/downloads-data/chart.svg" alt="Observed cumulative package download counters by platform" width="760">
 

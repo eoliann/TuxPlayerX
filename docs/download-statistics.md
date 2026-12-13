@@ -1,6 +1,6 @@
 # Download statistics
 
-The README measures **observed GitHub package file-download counters**, separately for Windows, Linux and Android. It does not measure installations or unique people. GitHub does not provide those numbers through release asset counters.
+The README charts measure **observed GitHub package file-download counters**, separately for Windows, Linux and Android. It does not measure installations or unique people. GitHub does not provide those numbers through release asset counters.
 
 Included files are TuxPlayerX EXE/MSI/MSIX packages, DEB/RPM/AppImage/Arch packages and Android APK files. PKGBUILD, checksums, source archives, portal ZIPs and unrelated auxiliary files are excluded. Draft and prerelease downloads are excluded.
 
