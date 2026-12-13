@@ -1,3 +1,11 @@
+pluginManagement {
+    repositories {
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        google()
+        gradlePluginPortal()
+    }
+}
+
 include ':app'
 
 apply from: 'tauri.settings.gradle'

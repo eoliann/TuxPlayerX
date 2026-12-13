@@ -2,6 +2,7 @@ import { Component, useEffect, useState, type ReactNode } from 'react';
 import { Clapperboard, Download, ListVideo, Settings, Tv } from 'lucide-react';
 import { AppSettings, UpdateInfo } from '../core/types';
 import { api } from '../core/api';
+import { useRemoteSubscriptions } from '../core/useRemoteSubscriptions';
 import { cn } from '../core/utils';
 import { useUpdateCheck } from '../core/useUpdateCheck';
 import { enableSpatialNavigation } from './spatialNav';
@@ -62,6 +63,7 @@ export default function MobileApp() {
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
+  useRemoteSubscriptions(() => setReloadToken(value => value + 1));
   const [status, setStatus] = useState('');
   const { update, checkNow, dismiss: dismissUpdate } = useUpdateCheck(settingsLoaded && settings.checkUpdates);
 
@@ -125,8 +127,8 @@ export default function MobileApp() {
             )}
           </div>
           {tab === 'vod' && <MobileVod reloadToken={reloadToken} onStatus={setStatus} />}
-          {tab === 'subscriptions' && <MobileSubscriptions onChanged={() => setReloadToken((x) => x + 1)} onStatus={setStatus} />}
-          {tab === 'settings' && <MobileSettings settings={settings} onSettings={setSettings} onStatus={setStatus} onCheckUpdate={checkNow} onDownloadUpdate={downloadUpdate} />}
+          {tab === 'subscriptions' && <MobileSubscriptions reloadToken={reloadToken} onChanged={() => setReloadToken((x) => x + 1)} onStatus={setStatus} />}
+          {tab === 'settings' && <MobileSettings settings={settings} onSettings={setSettings} onStatus={setStatus} onCheckUpdate={checkNow} onDownloadUpdate={downloadUpdate} onDataChanged={() => setReloadToken(value => value + 1)} />}
           </ScreenBoundary>
         </main>
         <nav className="flex shrink-0 border-t border-white/10 bg-slate-950/95 px-2 pb-1 md:hidden light:border-slate-200 light:bg-white">{nav}</nav>

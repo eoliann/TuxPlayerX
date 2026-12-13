@@ -3,6 +3,7 @@ __pycache__/
 dist/
 build/
 /arch-output/
+/portal/dist-package/
 .vscode/
 .DS_Store
 src-tauri/target/

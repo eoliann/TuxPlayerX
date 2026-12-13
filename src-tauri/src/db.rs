@@ -125,6 +125,11 @@ impl Database {
                 value TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS remote_imports (
+                command_key TEXT PRIMARY KEY,
+                subscription_id INTEGER REFERENCES subscriptions(id) ON DELETE SET NULL
+            );
+
             CREATE TABLE IF NOT EXISTS channel_cache (
                 subscription_id INTEGER PRIMARY KEY REFERENCES subscriptions(id) ON DELETE CASCADE,
                 payload TEXT NOT NULL,
@@ -186,6 +191,18 @@ impl Database {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    /// The receipt and subscription commit together, so a lost network acknowledgement
+    /// cannot create duplicates or restore a subscription the user subsequently deleted.
+    pub fn apply_remote_subscription(&self, command_key: &str, sub: &Subscription) -> anyhow::Result<bool> {
+        let transaction = self.conn.unchecked_transaction()?;
+        let seen: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM remote_imports WHERE command_key=?1)", [command_key], |row| row.get(0))?;
+        if seen { return Ok(false); }
+        let id = self.save_subscription(sub)?;
+        transaction.execute("INSERT INTO remote_imports(command_key,subscription_id) VALUES(?1,?2)", params![command_key,id])?;
+        transaction.commit()?;
+        Ok(true)
     }
 
     pub fn get_subscription(&self, id: i64) -> anyhow::Result<Option<Subscription>> {
@@ -514,6 +531,23 @@ fn row_to_subscription(row: &rusqlite::Row<'_>) -> rusqlite::Result<Subscription
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_delivery_commits_receipt_and_does_not_duplicate_or_restore_deleted_subscriptions() {
+        let (db, dir) = temp_db("remote-import");
+        let sub: Subscription = serde_json::from_value(serde_json::json!({"name":"Remote fixture","type":"m3u","url":"https://example.test/get.php?username=u&password=p","isDefault":true})).unwrap();
+        assert!(db.apply_remote_subscription("command-a", &sub).unwrap());
+        assert!(!db.apply_remote_subscription("command-a", &sub).unwrap());
+        let list = db.list_subscriptions().unwrap(); assert_eq!(list.len(), 1); assert!(list[0].is_default);
+        db.delete_subscription(list[0].id.unwrap()).unwrap();
+        assert!(!db.apply_remote_subscription("command-a", &sub).unwrap());
+        assert!(db.list_subscriptions().unwrap().is_empty());
+        let mut invalid = sub.clone(); invalid.sub_type = "unsupported".into();
+        assert!(db.apply_remote_subscription("command-b", &invalid).is_err());
+        assert!(db.apply_remote_subscription("command-b", &sub).unwrap());
+        assert_eq!(db.list_subscriptions().unwrap().len(), 1);
+        drop(db); let _ = std::fs::remove_dir_all(dir);
+    }
 
     fn temp_db(name: &str) -> (Database, PathBuf) {
         let dir = std::env::temp_dir().join(format!("tuxplayerx-db-test-{name}-{}", std::process::id()));

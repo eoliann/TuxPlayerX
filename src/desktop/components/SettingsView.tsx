@@ -3,6 +3,7 @@ import { save as saveFileDialog } from '@tauri-apps/plugin-dialog';
 import { Download, FolderOpen, Moon, Save, Sun, Upload } from 'lucide-react';
 import { AppSettings } from '../../core/types';
 import { api } from '../../core/api';
+import { RemoteDeviceSettings } from '../../core/components/RemoteDeviceSettings';
 
 interface Props {
   settings: AppSettings;
@@ -78,6 +79,7 @@ export function SettingsView({ settings: savedSettings, onSettings, onDataChange
       <p className="mb-6 text-sm text-slate-500">Customize playback, theme and external player fallback.</p>
 
       <div className="space-y-5">
+          <RemoteDeviceSettings onDataChanged={onDataChanged} onStatus={onStatus} />
         <div className="grid grid-cols-2 gap-3">
           <button onClick={() => update({ theme: 'dark' })} className={`rounded-3xl border p-5 text-left ${settings.theme === 'dark' ? 'border-cyan-400 bg-cyan-400/10' : 'border-white/10 light:border-slate-200'}`}>
             <Moon className="mb-3" />

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, ExternalLink, Moon, RefreshCw, Save, Sun } from 'lucide-react';
 import { AppInfo, AppSettings, UpdateInfo } from '../core/types';
 import { api } from '../core/api';
+import { RemoteDeviceSettings } from '../core/components/RemoteDeviceSettings';
 import { ANDROID_VERSION, APP_NAME } from '../core/appMeta';
 import { cn } from '../core/utils';
 
@@ -11,9 +12,10 @@ interface Props {
   onStatus: (status: string) => void;
   onCheckUpdate: () => Promise<UpdateInfo>;
   onDownloadUpdate: (update: UpdateInfo) => void;
+  onDataChanged?: () => void;
 }
 
-export function MobileSettings({ settings, onSettings, onStatus, onCheckUpdate, onDownloadUpdate }: Props) {
+export function MobileSettings({ settings, onSettings, onStatus, onCheckUpdate, onDownloadUpdate, onDataChanged }: Props) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [checking, setChecking] = useState(false);
@@ -67,6 +69,7 @@ export function MobileSettings({ settings, onSettings, onStatus, onCheckUpdate, 
   return (
     <div className="mx-auto max-w-xl space-y-4 p-4">
       <h2 className="text-xl font-black">Settings</h2>
+      <RemoteDeviceSettings onDataChanged={onDataChanged} onStatus={onStatus} />
 
       <div className="grid grid-cols-2 gap-2">
         {(['dark', 'light'] as const).map((theme) => (
