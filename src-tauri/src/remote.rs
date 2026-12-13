@@ -31,7 +31,50 @@ struct Registration { device_id: String, device_key: String, pair_code: String, 
 #[derive(Deserialize)]
 struct Delivery { paired: bool, owner: Option<String>, commands: Vec<Command> }
 #[derive(Deserialize)]
-struct Command { id: String, subscription: Subscription }
+struct Command {
+    id: String,
+    #[serde(default = "add_action")] action: String,
+    #[serde(default)] subscription: Option<Subscription>,
+    #[serde(default, rename = "targetId")] target_id: Option<String>,
+}
+fn add_action() -> String { "add".into() }
+fn valid_command(command: &Command) -> bool {
+    match command.action.as_str() {
+        "add" => command.subscription.as_ref().map(valid_subscription).unwrap_or(false),
+        "delete" | "check" => command.subscription.is_none() && command.target_id.as_deref().map(|id| hex(id, 32)).unwrap_or(false),
+        _ => false,
+    }
+}
+fn command_key(local: &Local, id: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("{}|{}|{}", local.portal_url, local.device_id, id).as_bytes()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Health { status: &'static str, expires_at: Option<String>, channel_count: Option<usize> }
+impl Health { fn result(status: &'static str) -> Self { Self { status, expires_at: None, channel_count: None } } }
+
+async fn check_line(sub: &Subscription) -> Health {
+    // Checks can only use an existing imported network source, never a URL supplied
+    // by the check command, local files, shell commands or an arbitrary subscription id.
+    let mut validation = sub.clone(); validation.id = None; validation.expires_at = None;
+    validation.username = None; validation.password = None;
+    if !valid_subscription(&validation) { return Health::result("unknown"); }
+    let check = async {
+        let info = crate::providers::refresh_info(sub).await.ok();
+        let expiry = info.as_ref().and_then(|value| value.expires_at.clone());
+        let status = info.as_ref().map(|value| value.status.to_ascii_lowercase()).unwrap_or_default();
+        let past = expiry.as_deref().and_then(|value| chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok())
+            .map(|date| date < chrono::Utc::now().date_naive()).unwrap_or(false);
+        if past || status == "expired" { return Health { status: "expired", expires_at: expiry, channel_count: None }; }
+        if matches!(status.as_str(), "disabled" | "banned" | "blocked" | "inactive") { return Health { status: "unavailable", expires_at: expiry, channel_count: None }; }
+        let channels = crate::providers::load_channels(sub).await.ok().map(|items| items.len());
+        let account_valid = matches!(status.as_str(), "active" | "enabled" | "ok") && info.as_ref()
+            .map(|value| value.expires_at.is_some() || value.max_connections.is_some()).unwrap_or(false);
+        Health { status: if channels.unwrap_or(0) > 0 { "functional" } else if account_valid { "unknown" } else { "unavailable" }, expires_at: expiry, channel_count: channels }
+    };
+    tokio::time::timeout(Duration::from_secs(30), check).await.unwrap_or_else(|_| Health::result("unavailable"))
+}
 
 fn path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map(|dir| dir.join("remote-device.json")).map_err(|_| "Device settings directory unavailable.".into())
@@ -125,7 +168,7 @@ pub async fn remote_pair_start(app: tauri::AppHandle, service: State<'_, RemoteS
 async fn sync(app: &tauri::AppHandle, service: &RemoteService) -> Result<usize, String> {
     let _guard = service.gate.lock().await;
     let Some(mut local) = load(app)? else { return Ok(0); };
-    let delivery: Delivery = request(&local.portal_url, "device/poll", Some(&local.device_key), serde_json::json!({})).await?;
+    let delivery: Delivery = request(&local.portal_url, "device/poll", Some(&local.device_key), serde_json::json!({"protocol":2})).await?;
     if delivery.commands.len() > 20 || (!delivery.paired && !delivery.commands.is_empty()) { return Err("Invalid device delivery.".into()); }
     if local.paired != delivery.paired || local.owner != delivery.owner {
         local.paired = delivery.paired; local.owner = delivery.owner; save(app, &local)?;
@@ -134,16 +177,32 @@ async fn sync(app: &tauri::AppHandle, service: &RemoteService) -> Result<usize, 
     let mut receipt_error = None;
     for command in delivery.commands {
         if !hex(&command.id, 32) { return Err("Invalid portal command identifier.".into()); }
-        let valid = valid_subscription(&command.subscription);
-        let status = if valid {
-            let key = format!("{:x}", Sha256::digest(format!("{}|{}|{}", local.portal_url, local.device_id, command.id).as_bytes()));
-            let changed = app.state::<AppState>().db.lock().map_err(|_| "Subscription database unavailable.")?
-                .apply_remote_subscription(&key, &command.subscription).map_err(|_| "Could not save received subscription. It will be retried.")?;
+        let key = command_key(&local, &command.id);
+        let valid_add = command.action == "add";
+        let mut health = None;
+        let status = if valid_command(&command) {
+            if command.action == "check" {
+                let target = {
+                    let state = app.state::<AppState>();
+                    let db = state.db.lock().map_err(|_| "Subscription database unavailable.")?;
+                    db.remote_subscription(&command_key(&local, command.target_id.as_ref().unwrap())).map_err(|_| "Could not locate imported subscription.")?
+                };
+                health = Some(match target { Some(sub) => check_line(&sub).await, None => Health::result("missing") });
+            } else {
+            let state = app.state::<AppState>();
+            let db = state.db.lock().map_err(|_| "Subscription database unavailable.")?;
+            let changed = if valid_add {
+                db.apply_remote_subscription(&key, command.subscription.as_ref().unwrap())
+            } else {
+                db.remove_remote_subscription(&key, &command_key(&local, command.target_id.as_ref().unwrap()))
+            }.map_err(|_| "Could not apply received subscription change. It will be retried.")?;
+            drop(db);
             applied += usize::from(changed);
             if changed { let _ = app.emit("remote-subscriptions-updated", 1); }
+            }
             "applied"
         } else { "failed" };
-        let result: Result<serde_json::Value, String> = request(&local.portal_url, "device/ack", Some(&local.device_key), serde_json::json!({"id":command.id,"status":status})).await;
+        let result: Result<serde_json::Value, String> = request(&local.portal_url, "device/ack", Some(&local.device_key), serde_json::json!({"id":command.id,"status":status,"health":health})).await;
         if let Err(error) = result { receipt_error = Some(error); break; }
     }
     let mut runtime = service.runtime.lock().map_err(|_| "Device state unavailable.")?;
@@ -185,6 +244,33 @@ pub fn start(app: tauri::AppHandle) {
 mod tests {
     use super::*;
     #[test]
+    fn remote_protocol_rejects_execution_actions_and_supports_legacy_adds() {
+        let value = serde_json::json!({"id":"a".repeat(32),"subscription":{"name":"Test","type":"m3u","url":"https://example.test/list.m3u","isDefault":false}});
+        let legacy: Command = serde_json::from_value(value.clone()).unwrap(); assert!(valid_command(&legacy));
+        for action in ["execute", "shell", "open-url", "update-settings", ""] {
+            let mut value = value.clone(); value["action"] = action.into();
+            assert!(!valid_command(&serde_json::from_value(value).unwrap()));
+        }
+        let invalid: Command = serde_json::from_value(serde_json::json!({"id":"b".repeat(32),"action":"delete","targetId":"1 OR 1=1"})).unwrap();
+        assert!(!valid_command(&invalid));
+    }
+    #[test]
+    fn line_checks_use_playlist_metadata_without_starting_channel_streams() {
+        use std::io::{Read, Write};
+        for (code, body, expected) in [("200 OK", "#EXTM3U\n#EXTINF:-1,Test channel\nhttps://example.invalid/video.ts\n", "functional"), ("503 Unavailable", "temporarily unavailable", "unavailable")] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let port = listener.local_addr().unwrap().port();
+            let upstream = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap(); let mut head = [0_u8; 8192]; let _ = stream.read(&mut head).unwrap();
+                write!(stream, "HTTP/1.1 {code}\r\nContent-Type: audio/x-mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let sub: Subscription = serde_json::from_value(serde_json::json!({"name":"Check fixture","type":"m3u","url":format!("http://127.0.0.1:{port}/list.m3u"),"isDefault":false})).unwrap();
+            let health = tauri::async_runtime::block_on(check_line(&sub)); assert_eq!(health.status, expected);
+            upstream.join().unwrap();
+        }
+        let sub: Subscription = serde_json::from_value(serde_json::json!({"name":"Local source","type":"m3u","url":"file:///etc/passwd","isDefault":false})).unwrap();
+        assert_eq!(tauri::async_runtime::block_on(check_line(&sub)).status, "unknown");
+    }
+    #[test]
     fn portal_addresses_require_https_without_embedded_secrets() {
         assert_eq!(portal_url("https://example.test/tpx/").unwrap(), "https://example.test/tpx");
         for value in ["http://example.test", "file:///x", "https://user:password@example.test", "https://example.test/?token=secret", "https://example.test/#secret"] { assert!(portal_url(value).is_err()); }
@@ -194,7 +280,7 @@ mod tests {
         let mut sub: Subscription = serde_json::from_value(serde_json::json!({"name":"Remote test","type":"m3u","url":"https://example.test/get.php?username=u&password=p","isDefault":false})).unwrap();
         assert!(valid_subscription(&sub));
         sub.id = Some(1); assert!(!valid_subscription(&sub)); sub.id = None;
-        for value in ["file:///etc/passwd", "C:\\secret.m3u", "https://user:pass@example.test/get.php"] { sub.url = Some(value.into()); assert!(!valid_subscription(&sub)); }
+        for value in ["file:///etc/passwd", "C:\\secret.m3u", "\\\\server\\share\\evil.cmd", "javascript:alert(1)", "data:text/html,test", "ftp://example.test/list", "https://user:pass@example.test/get.php"] { sub.url = Some(value.into()); assert!(!valid_subscription(&sub)); }
         sub.sub_type = "mac".into(); sub.portal_url = Some("https://example.test/c/".into()); sub.mac_address = Some("00:1A:79:00:00:01".into()); assert!(valid_subscription(&sub));
         sub.mac_address = Some("invalid".into()); assert!(!valid_subscription(&sub));
     }

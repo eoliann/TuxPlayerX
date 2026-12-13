@@ -15,6 +15,9 @@ function reply(array $data, int $status = 200): never {
 }
 function reject(string $message, int $status = 400): never { reply(['error' => $message], $status); }
 function token(int $bytes = 32): string { return bin2hex(random_bytes($bytes)); }
+function pair_digest(string $code, string $key): string {
+    return 'hmac:' . hash_hmac('sha256', $code, hash_hmac('sha256', 'TuxPlayerX pairing v1', $key, true));
+}
 // cPanel commonly enables sqlite3 without pdo_sqlite. Use the available native driver.
 final class PortalDb {
     public SQLite3 $connection;
@@ -100,6 +103,8 @@ try {
     if (strtolower($_SERVER['HTTP_HOST'] ?? '') !== strtolower($expectedHost)) reject('Adresă de portal invalidă.', 403);
     $db = new PortalDb($config['dataDir'] . '/portal.sqlite3');
     $db->exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+    require_once __DIR__ . '/migrations.php';
+    portal_migrate($db->connection, $config['dataDir']);
     $key = base64_decode($config['encryptionKey'], true);
     if ($key === false || strlen($key) !== 32) throw new RuntimeException('Invalid encryption key');
     $ip = hash_hmac('sha256', $_SERVER['REMOTE_ADDR'] ?? 'unknown', $key);
@@ -114,7 +119,7 @@ try {
     // Maintenance contains no remote addresses or tokens and bounds pending credential retention.
     query($db, 'DELETE FROM limits WHERE expires_at < ?', [time() - 86400]);
     query($db, 'DELETE FROM devices WHERE owner_id IS NULL AND expires_at < ?', [time() - 86400]);
-    query($db, "UPDATE commands SET status='expired',cipher=NULL WHERE status='pending' AND created_at < ?", [time() - 30 * 86400]);
+    query($db, "UPDATE commands SET status='expired',cipher=NULL WHERE action='add' AND status='pending' AND created_at < ?", [time() - 30 * 86400]);
 
     if (str_starts_with($route, 'device/')) {
         if ($method !== 'POST') reject('Metodă invalidă.', 405);
@@ -126,7 +131,7 @@ try {
             $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; $code = '';
             for ($n = 0; $n < 8; $n++) $code .= $alphabet[random_int(0, strlen($alphabet) - 1)];
             $expiry = time() + 600;
-            query($db, 'INSERT INTO devices(id,name,platform,key_hash,pair_hash,expires_at,last_seen) VALUES(?,?,?,?,?,?,?)', [$id, $name, $platform, hash('sha256', $secret), hash('sha256', $code), $expiry, time()]);
+            query($db, 'INSERT INTO devices(id,name,platform,key_hash,pair_hash,expires_at,last_seen) VALUES(?,?,?,?,?,?,?)', [$id, $name, $platform, hash('sha256', $secret), pair_digest($code, $key), $expiry, time()]);
             reply(['deviceId' => $id, 'deviceKey' => $secret, 'pairCode' => $code, 'expiresAt' => $expiry]);
         }
         $secret = $_SERVER['HTTP_X_TUX_DEVICE_KEY'] ?? '';
@@ -143,17 +148,37 @@ try {
             reject('Dispozitivul nu este asociat.', 403);
         }
         if ($route === 'device/poll') {
-            query($db, 'UPDATE devices SET last_seen=? WHERE id=?', [time(), $device['id']]);
-            $commands = query($db, "SELECT id,cipher FROM commands WHERE device_id=? AND status='pending' ORDER BY created_at,id LIMIT 20", [$device['id']])->fetchAll();
-            $result = [];
-            foreach ($commands as $item) $result[] = ['id' => $item['id'], 'subscription' => unseal($item['cipher'], $key)];
+            $protocol = ($body['protocol'] ?? 1) === 2 ? 2 : 1;
+            query($db, 'UPDATE devices SET last_seen=?,protocol=? WHERE id=?', [time(), $protocol, $device['id']]);
+            $commands = query($db, "SELECT id,cipher,action,target_id FROM commands WHERE device_id=? AND status='pending' AND (action='add' OR ?=2) ORDER BY CASE action WHEN 'delete' THEN 0 WHEN 'add' THEN 1 ELSE 2 END,created_at,id LIMIT 20", [$device['id'], $protocol])->fetchAll();
+            $result = []; $hasCheck = false;
+            foreach ($commands as $item) {
+                if ($item['action'] === 'check') { if ($hasCheck) continue; $hasCheck = true; }
+                $result[] = $item['action'] !== 'add'
+                    ? ['id' => $item['id'], 'action' => $item['action'], 'targetId' => $item['target_id']]
+                    : ['id' => $item['id'], 'action' => 'add', 'subscription' => unseal($item['cipher'], $key)];
+            }
             $owner = query($db, 'SELECT username FROM users WHERE id=?', [$device['owner_id']])->fetchColumn();
             reply(['paired' => true, 'owner' => $owner, 'commands' => $result]);
         }
         if ($route === 'device/ack') {
             $id = bounded($body['id'] ?? '', 64); $status = $body['status'] ?? '';
             if (!in_array($status, ['applied', 'failed'], true)) reject('Confirmare invalidă.');
+            $db->exec('BEGIN IMMEDIATE');
+            $command = query($db, "SELECT action,target_id FROM commands WHERE id=? AND device_id=? AND status='pending'", [$id, $device['id']])->fetch();
             query($db, "UPDATE commands SET status=?,cipher=NULL,applied_at=? WHERE id=? AND device_id=? AND status='pending'", [$status, time(), $id, $device['id']]);
+            if ($command && $command['action'] === 'delete') query($db, "UPDATE commands SET status=?,cipher=NULL WHERE id=? AND device_id=? AND action='add'", [$status === 'applied' ? 'deleted' : 'delete_failed', $command['target_id'], $device['id']]);
+            if ($command && $command['action'] === 'check') {
+                $health = is_array($body['health'] ?? null) ? $body['health'] : [];
+                $result = $health['status'] ?? 'unknown';
+                if (!in_array($result, ['functional','unavailable','expired','unknown','missing'], true) || $status !== 'applied') $result = 'unknown';
+                $expiry = $health['expiresAt'] ?? null;
+                if (!is_string($expiry) || !preg_match('/^(?:\d{4}-\d{2}-\d{2}|Unlimited)$/D', $expiry)) $expiry = null;
+                $count = $health['channelCount'] ?? null;
+                if (!is_int($count) || $count < 0 || $count > 1000000) $count = null;
+                query($db, "UPDATE commands SET health_status=?,health_checked_at=?,health_expires_at=?,health_channel_count=? WHERE id=? AND device_id=? AND action='add' AND status NOT IN ('delete_pending','deleted')", [$result,time(),$expiry,$count,$command['target_id'],$device['id']]);
+            }
+            $db->exec('COMMIT');
             reply(['ok' => true]);
         }
         reject('Rută necunoscută.', 404);
@@ -202,7 +227,7 @@ try {
         $_SESSION['version']++; session_regenerate_id(true); $_SESSION['csrf'] = token(); reply(['csrf' => $_SESSION['csrf']]);
     }
     if ($route === 'devices' && $method === 'GET') {
-        $items = query($db, 'SELECT id,name,platform,last_seen AS lastSeen FROM devices WHERE owner_id=? ORDER BY name,id', [$user['id']])->fetchAll();
+        $items = query($db, 'SELECT id,name,platform,last_seen AS lastSeen,protocol FROM devices WHERE owner_id=? ORDER BY name,id', [$user['id']])->fetchAll();
         reply(['devices' => $items]);
     }
     if ($route === 'pair' && $method === 'POST') {
@@ -210,7 +235,9 @@ try {
         $code = strtoupper(str_replace([' ', '-'], '', bounded($body['code'] ?? '', 16)));
         if (!preg_match('/^[A-HJ-NP-Z2-9]{8}$/D', $code)) reject('Cod de asociere invalid.');
         if (query($db, 'SELECT COUNT(*) FROM devices WHERE owner_id=?', [$user['id']])->fetchColumn() >= 100) reject('Limita de 100 de dispozitive a fost atinsă.');
-        $updated = query($db, 'UPDATE devices SET owner_id=?,pair_hash=NULL WHERE pair_hash=? AND owner_id IS NULL AND expires_at>=?', [$user['id'], hash('sha256', $code), time()]);
+        // Existing unclaimed SHA-256 codes retain their original ten-minute expiry
+        // during rollout. New registrations always use a server-keyed digest.
+        $updated = query($db, 'UPDATE devices SET owner_id=?,pair_hash=NULL WHERE pair_hash IN (?,?) AND owner_id IS NULL AND expires_at>=?', [$user['id'], pair_digest($code, $key), hash('sha256', $code), time()]);
         if ($updated->rowCount() !== 1) reject('Cod expirat, utilizat sau incorect. Generează alt cod în aplicație.', 404);
         reply(['ok' => true]);
     }
@@ -219,11 +246,11 @@ try {
     $device = query($db, 'SELECT id FROM devices WHERE id=? AND owner_id=?', [$deviceId, $user['id']])->fetch();
     if (!$device) reject('Dispozitiv necunoscut.', 404);
     if ($route === 'commands' && $method === 'GET') {
-        reply(['commands' => query($db, 'SELECT id,name,kind,status,created_at AS createdAt,applied_at AS appliedAt FROM commands WHERE device_id=? ORDER BY created_at DESC,id DESC LIMIT 100', [$deviceId])->fetchAll()]);
+        reply(['commands' => query($db, "SELECT id,name,kind,status,created_at AS createdAt,applied_at AS appliedAt,health_status AS healthStatus,health_checked_at AS healthCheckedAt,health_expires_at AS healthExpiresAt,health_channel_count AS healthChannelCount FROM commands WHERE device_id=? AND action='add' ORDER BY created_at DESC,id DESC LIMIT 100", [$deviceId])->fetchAll()]);
     }
     if ($route === 'queue' && $method === 'POST') {
         limit_requests($db, 'queue:' . $user['id'], 100, 3600);
-        if (query($db, "SELECT COUNT(*) FROM commands WHERE device_id=? AND status='pending'", [$deviceId])->fetchColumn() >= 100) reject('Există deja 100 de abonamente în așteptare.');
+        if (query($db, "SELECT COUNT(*) FROM commands WHERE device_id=? AND action='add' AND status='pending'", [$deviceId])->fetchColumn() >= 100) reject('Există deja 100 de abonamente în așteptare.');
         if (!is_array($body['subscription'] ?? null)) reject('Abonament invalid.');
         $sub = subscription($body['subscription']); $id = token(16);
         query($db, 'INSERT INTO commands(id,device_id,name,kind,cipher,status,created_at) VALUES(?,?,?,?,?,?,?)', [$id, $deviceId, $sub['name'], $sub['type'], seal($sub, $key), 'pending', time()]);
@@ -231,6 +258,46 @@ try {
     }
     if ($route === 'cancel' && $method === 'POST') {
         query($db, "UPDATE commands SET status='cancelled',cipher=NULL WHERE id=? AND device_id=? AND status='pending'", [bounded($body['id'] ?? '', 64), $deviceId]); reply(['ok' => true]);
+    }
+    if (in_array($route, ['check-subscription','check-all'], true) && $method === 'POST') {
+        $id = bounded($body['id'] ?? '', 64);
+        $db->exec('BEGIN IMMEDIATE');
+        $sql = "SELECT id,name,kind FROM commands WHERE device_id=? AND action='add' AND status NOT IN ('delete_pending','deleted')";
+        $targets = $route === 'check-all' ? query($db, $sql . ' ORDER BY created_at DESC LIMIT 100', [$deviceId])->fetchAll()
+            : query($db, $sql . ' AND id=?', [$deviceId,$id])->fetchAll();
+        if ($route !== 'check-all' && !$targets) { $db->exec('ROLLBACK'); reject('Abonament necunoscut sau în curs de ștergere.', 404); }
+        $queued = 0;
+        foreach ($targets as $target) {
+            $pending = query($db, "SELECT id FROM commands WHERE device_id=? AND action='check' AND target_id=? AND status='pending'", [$deviceId,$target['id']])->fetch();
+            if ($pending) continue;
+            limit_requests($db, 'checks:' . $user['id'], 100, 3600);
+            query($db, "INSERT INTO commands(id,device_id,name,kind,status,created_at,action,target_id) VALUES(?,?,?,?,?,?,?,?)", [token(16),$deviceId,$target['name'],$target['kind'],'pending',time(),'check',$target['id']]);
+            query($db, "UPDATE commands SET health_status='pending' WHERE id=?", [$target['id']]);
+            $queued++;
+        }
+        $db->exec('COMMIT'); reply(['queued' => $queued]);
+    }
+    if ($route === 'delete-subscription' && $method === 'POST') {
+        limit_requests($db, 'delete:' . $user['id'], 100, 3600);
+        $id = bounded($body['id'] ?? '', 64);
+        $db->exec('BEGIN IMMEDIATE');
+        $target = query($db, "SELECT name,kind,status FROM commands WHERE id=? AND device_id=? AND action='add'", [$id, $deviceId])->fetch();
+        if (!$target) { $db->exec('ROLLBACK'); reject('Abonament necunoscut.', 404); }
+        if ($target['status'] === 'deleted') { $db->exec('COMMIT'); reply(['ok' => true]); }
+        $existing = query($db, "SELECT id FROM commands WHERE device_id=? AND target_id=? AND action='delete'", [$deviceId, $id])->fetch();
+        if ($existing) query($db, "UPDATE commands SET status='pending',applied_at=NULL WHERE id=?", [$existing['id']]);
+        else query($db, "INSERT INTO commands(id,device_id,name,kind,status,created_at,action,target_id) VALUES(?,?,?,?,?,?,?,?)", [token(16), $deviceId, $target['name'], $target['kind'], 'pending', time(), 'delete', $id]);
+        query($db, "UPDATE commands SET status='delete_pending',cipher=NULL WHERE id=?", [$id]);
+        query($db, "UPDATE commands SET status='cancelled' WHERE device_id=? AND target_id=? AND action='check' AND status='pending'", [$deviceId,$id]);
+        $db->exec('COMMIT'); reply(['ok' => true]);
+    }
+    if ($route === 'forget' && $method === 'POST') {
+        $id = bounded($body['id'] ?? '', 64);
+        $db->exec('BEGIN IMMEDIATE');
+        $target = query($db, "SELECT status FROM commands WHERE id=? AND device_id=? AND action='add'", [$id, $deviceId])->fetch();
+        if (!$target || $target['status'] !== 'deleted') { $db->exec('ROLLBACK'); reject('Istoricul poate fi eliminat după confirmarea ștergerii de către dispozitiv.', 409); }
+        query($db, 'DELETE FROM commands WHERE device_id=? AND (id=? OR target_id=?)', [$deviceId, $id, $id]);
+        $db->exec('COMMIT'); reply(['ok' => true]);
     }
     if ($route === 'revoke' && $method === 'POST') {
         query($db, 'DELETE FROM devices WHERE id=? AND owner_id=?', [$deviceId, $user['id']]); reply(['ok' => true]);

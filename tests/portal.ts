@@ -1,7 +1,7 @@
 // UI checks use test-only account data; no real portal or provider is contacted.
 const checks: string[] = [];
 const calls: { route: string; body: Record<string, unknown> }[] = [];
-const state = { loggedIn: false, devices: [] as { id: string; name: string; platform: string; lastSeen: number }[], commands: [] as { id: string; name: string; kind: string; status: string; createdAt: number }[] };
+const state = { loggedIn: false, devices: [] as { id: string; name: string; platform: string; lastSeen: number }[], commands: [] as { id: string; name: string; kind: string; status: string; createdAt: number; healthStatus?: string; healthCheckedAt?: number }[] };
 window.fetch = async (input, init) => {
   const url = new URL(String(input)); const route = url.searchParams.get('route')!;
   const body = init?.body ? JSON.parse(String(init.body)) : {};
@@ -12,11 +12,15 @@ window.fetch = async (input, init) => {
     if (body.password !== 'correct-password') return response({ error: 'Date de autentificare incorecte.' }, 401);
     state.loggedIn = true; return response({ user: { username: 'owner' }, csrf: 'test-csrf' });
   }
+  if (!state.loggedIn) return response({ error: 'Sesiune expirată.' }, 401);
   if (route === 'devices') return response({ devices: state.devices });
   if (route === 'commands') return response({ commands: state.commands });
   if (route === 'pair') { state.devices = [{ id: 'a'.repeat(32), name: 'Living room TV', platform: 'android', lastSeen: Date.now() / 1000 }]; return response({ ok: true }); }
   if (route === 'queue') { const sub = body.subscription; state.commands.unshift({ id: String(state.commands.length + 1), name: sub.name, kind: sub.type, status: 'pending', createdAt: Date.now() / 1000 }); return response({ id: '1' }, 201); }
   if (route === 'cancel') { state.commands.find(item => item.id === body.id)!.status = 'cancelled'; return response({ ok: true }); }
+  if (route === 'delete-subscription') { state.commands.find(item => item.id === body.id)!.status = 'delete_pending'; return response({ ok: true }); }
+  if (route === 'forget') { state.commands = state.commands.filter(item => item.id !== body.id); return response({ ok: true }); }
+  if (route === 'check-subscription' || route === 'check-all') { for (const item of state.commands) if (route === 'check-all' || item.id === body.id) item.healthStatus = 'pending'; return response({ queued: 1 }); }
   if (route === 'revoke') { state.devices = []; return response({ ok: true }); }
   if (route === 'logout') { state.loggedIn = false; return response({ ok: true }); }
   throw new Error('Unexpected mocked route');
@@ -34,6 +38,7 @@ async function run() {
   await import('../portal/src/main');
   await until(() => button('Intră în cont') && !button('Intră în cont')!.disabled, 'login');
   assert(!document.body.textContent?.includes('Adaugă un abonament'), 'Portal requires login before showing device configuration');
+  assert(!document.body.textContent?.includes('Contul este creat la instalarea'), 'Login omits installation-account helper text');
   value(document.querySelector('input[autocomplete="username"]')!, 'owner');
   value(document.querySelector('input[type="password"]')!, 'wrong-password'); await wait(40); await click('Intră în cont');
   assert(document.querySelector('[role="alert"]')?.textContent?.includes('incorecte'), 'Invalid login is explained without exposing account details');
@@ -56,11 +61,37 @@ async function run() {
   value(document.querySelector('input[type="url"]')!, 'https://example.test/c/');
   value(document.querySelector('input[placeholder="00:1A:79:12:34:56"]')!, '00:1a:79:00:00:01'); await wait(40); await click('Trimite către Living room TV');
   assert((calls.filter(item => item.route === 'queue').at(-1)!.body.subscription as { macAddress: string }).macAddress === '00:1A:79:00:00:01', 'Portal and provider MAC are submitted together');
+  await click('Verifică linia');
+  assert(calls.some(item => item.route === 'check-subscription' && item.body.deviceId === 'a'.repeat(32)), 'Line verification targets the selected device and saved subscription');
+  await click('Verifică toate liniile');
+  assert(calls.some(item => item.route === 'check-all'), 'All listed lines can be queued for verification');
+  state.commands[0].healthStatus = 'unavailable'; state.commands[0].healthCheckedAt = Date.now() / 1000;
+  state.commands[1].healthStatus = 'functional'; state.commands[1].healthCheckedAt = Date.now() / 1000;
+  await until(() => document.body.textContent?.includes('Indisponibilă la verificare'), 'health result');
+  assert(document.body.textContent?.includes('Ultima verificare:'), 'Health result includes last-check time');
+  const filter = document.querySelector<HTMLSelectElement>('[aria-label="Filtrează linii"]')!;
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(filter, 'unavailable'); filter.dispatchEvent(new Event('change', { bubbles: true })); await wait(100);
+  assert(document.querySelectorAll('.history article').length === 1, 'Unavailable lines can be filtered for removal');
+  await click('Șterge abonamentul');
+  assert(!calls.some(item => item.route === 'delete-subscription') && document.body.textContent?.includes('Videoclipurile descărcate rămân salvate'), 'Deletion requires confirmation and explains offline videos are retained');
+  await click('Confirmă ștergerea');
+  assert(document.body.textContent?.includes('Ștergere în așteptare'), 'Deletion remains pending until device acknowledgement');
+  state.commands[0].status = 'deleted';
+  await until(() => document.body.textContent?.includes('Șters de pe dispozitiv'), 'deletion acknowledged');
+  await click('Elimină din istoric'); await click('Confirmă eliminarea din istoric');
+  assert(!document.body.textContent?.includes('My MAC portal'), 'Acknowledged deletion can be removed from portal history');
+  state.devices[0].name = '<img src=x onerror="window.__portalXss=1">';
+  document.querySelector<HTMLButtonElement>('[aria-label="Actualizează dispozitivele"]')!.click(); await wait(150);
+  assert(document.body.textContent?.includes('<img src=x') && !document.querySelector('img[onerror]') && !(window as unknown as { __portalXss?: number }).__portalXss, 'Untrusted device names render as text and cannot inject event handlers');
   await click('Revocă asocierea acestui dispozitiv');
   assert(button('Confirmă revocarea') && document.body.textContent?.includes('vor rămâne disponibile'), 'Device revocation requires confirmation and explains local data retention');
   await click('Confirmă revocarea');
   assert(document.body.textContent?.includes('Primul tău dispozitiv'), 'Revoked device disappears from account');
   assert(document.documentElement.scrollWidth <= window.innerWidth + 2, 'Portal layout fits the current screen width');
+  state.loggedIn = false;
+  await click('Ieșire');
+  await until(() => button('Intră în cont'), 'expired session sign-in');
+  assert(!document.body.textContent?.includes('Adaugă un abonament'), 'Expired authentication clears privileged portal UI');
   (window as unknown as { subtitleTest: unknown }).subtitleTest = { ok: true, checks };
 }
 run().catch(error => { (window as unknown as { subtitleTest: unknown }).subtitleTest = { ok: false, error: String(error), checks }; });

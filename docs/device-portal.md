@@ -12,6 +12,16 @@ The optional HTTPS portal sends new subscriptions to paired TuxPlayerX devices o
 
 You can cancel pending deliveries or revoke a device in the portal. Revocation prevents further delivery and does not erase the device's existing subscriptions or files. **Disconnect** in the app removes its local association. If the server was offline during disconnect, revoke the old association from the web portal too.
 
+## Verify and remove sent subscriptions
+
+In **Verificare linii**, choose **Verifică linia** or **Verifică toate liniile**. The paired device must be running TuxPlayerX 2.2.1 / Android 1.3.1 or newer and have internet access. Checks use that device's saved subscription; the server does not fetch arbitrary submitted URLs or retain the playlist credentials again. Results include the last-check time, available expiry date and channel count.
+
+Functional means the playlist or portal responded with channel metadata. It does not test every video stream. Network failures are reported as unavailable at the time of the check; a valid account with an inaccessible catalogue is inconclusive. No subscription is removed automatically.
+
+Choose **Șterge abonamentul** and confirm to remove a sent subscription from its device. Offline devices receive the request when they reconnect. The portal shows pending deletion until the app acknowledges it. Downloaded videos remain saved. After acknowledgement, **Elimină din istoric** removes the portal history entry too. Receipt tracking prevents an interrupted or replayed add from restoring the removed subscription. Manually added local subscriptions are outside remote deletion's scope.
+
+Older clients continue receiving new subscriptions and do not receive unsupported verification or deletion commands. Existing associations survive updates. The portal's database migration preserves accounts, passwords, device keys and deliveries and creates a private SQLite backup before updating the original schema.
+
 ## cPanel installation
 
 Requirements: PHP 8.1 or later with native `sqlite3` and `openssl`, an HTTPS domain, and a private writable directory outside every document root. No Node.js, Docker, persistent server process or cron is required on the host. CLI and web PHP must both provide these extensions.

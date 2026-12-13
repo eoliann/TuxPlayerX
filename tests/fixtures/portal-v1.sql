@@ -1,0 +1,8 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, session_version INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE devices(id TEXT PRIMARY KEY, owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+ name TEXT NOT NULL, platform TEXT NOT NULL, key_hash TEXT UNIQUE NOT NULL, pair_hash TEXT UNIQUE,
+ expires_at INTEGER NOT NULL, last_seen INTEGER NOT NULL);
+CREATE TABLE commands(id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+ name TEXT NOT NULL, kind TEXT NOT NULL, cipher TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL, applied_at INTEGER);
+CREATE TABLE limits(bucket_key TEXT NOT NULL,bucket INTEGER NOT NULL,hits INTEGER NOT NULL,expires_at INTEGER NOT NULL,PRIMARY KEY(bucket_key,bucket));

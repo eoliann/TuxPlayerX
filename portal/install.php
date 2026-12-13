@@ -56,6 +56,8 @@ try {
     if (!is_dir($sessions)) mkdir($sessions, 0700);
     $db = new SQLite3($data . '/portal.sqlite3'); $db->enableExceptions(true); $db->busyTimeout(5000);
     $db->exec(file_get_contents(__DIR__ . '/private/schema.sql'));
+    require_once __DIR__ . '/private/migrations.php';
+    portal_migrate($db, $data);
     $password = null;
     if (!isset($options['upgrade'])) {
         $username = $options['username'] ?? 'admin';

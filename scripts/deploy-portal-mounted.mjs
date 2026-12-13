@@ -57,6 +57,7 @@ const pointerRelative = relative(dirname(publicDir), join(privateDir, 'config.ph
 if (pointerRelative.startsWith('../') || isAbsolute(pointerRelative)) throw new Error('Private directory must be under the mounted cPanel home');
 await writeFile(join(publicDir, '.portal-path.php'), '<?php\nreturn dirname(__DIR__) . ' + phpQuote('/' + pointerRelative) + ';\n');
 await writeFile(join(publicDir, 'api.php'), await readFile(resolve('portal/server/api.php')));
+await writeFile(join(publicDir, 'migrations.php'), await readFile(resolve('portal/server/migrations.php')));
 const assets = resolve('portal/dist/assets'); await mkdir(join(publicDir, 'assets'));
 for (const entry of await readdir(assets, { withFileTypes: true })) {
   if (!entry.isFile()) throw new Error('Unexpected non-file asset');
