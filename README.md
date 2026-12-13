@@ -120,6 +120,7 @@ It is built with **React**, **TypeScript**, **Tailwind CSS**, **Tauri v2** and a
 - Audio track and subtitle selection (A / C keys), with the preferred language remembered
 - Movies & Series on desktop and Android: OpenSubtitles search (Romanian by default, optional account login), local SRT import and subtitle delay. Desktop also supports subtitle handoff to VLC. [Setup and API key instructions](docs/subtitles.md).
 - Offline downloads on desktop and Android for complete VOD files: progress, cancellation, a local library, saved subtitles and offline playback with resume. [Downloads guide](docs/downloads.md).
+- Optional Device Portal: pair Windows, Linux or Android/TV with your web account and send M3U or portal/MAC subscriptions remotely. The self-hosted PHP/SQLite portal provides secure login, delivery status and device revocation. Local playback and offline files work independently. [Setup guide](docs/device-portal.md).
 - Desktop title search across the selected subscription's movie/series catalogue, with provider search and paginated results for MAC portals.
 - Volume and mute remembered between sessions
 - Subscription expiry warning (7 days before) with automatic info refresh

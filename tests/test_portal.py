@@ -170,6 +170,16 @@ class PortalIntegration(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((target / 'index.html').read_text(), 'KEEP EXISTING WEBSITE')
 
+    def test_password_change_invalidates_other_sessions(self):
+        client, csrf = self.login()
+        other_session, other_csrf = self.login()
+        next_password = secrets.token_hex(12)
+        status, _ = self.call('password', {'current': self.password, 'next': next_password}, client, csrf)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.call('devices', client=other_session)[0], 401)
+        self.assertIsNone(self.call('session', client=other_session)[1]['user'])
+        self.assertEqual(self.call('devices', client=client)[0], 200)
+
 
 if __name__ == '__main__':
     unittest.main()
