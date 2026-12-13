@@ -65,4 +65,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$env:RELEASE_TAG" TuxPlayerXSetup.exe --clobber
+        run: python scripts/upload_release_assets.py --tag "$env:RELEASE_TAG" TuxPlayerXSetup.exe
