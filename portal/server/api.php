@@ -80,6 +80,12 @@ function unseal(string $data, string $key): array {
     return json_decode($plain, true, 16, JSON_THROW_ON_ERROR);
 }
 
+function save_line(PortalDb $db, int $owner, array $sub, string $key): string {
+    $fingerprint=hash_hmac('sha256',json_encode([$sub['type'],$sub['url']??null,$sub['portalUrl']??null,$sub['macAddress']??null],JSON_THROW_ON_ERROR),$key);
+    $id=token(16);
+    query($db,'INSERT INTO lines(id,owner_id,name,kind,source_cipher,source_hash,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_id,source_hash) DO UPDATE SET source_cipher=excluded.source_cipher,name=excluded.name',[$id,$owner,$sub['name'],$sub['type'],seal($sub,$key),$fingerprint,time()]);
+    return query($db,'SELECT id FROM lines WHERE owner_id=? AND source_hash=?',[$owner,$fingerprint])->fetchColumn();
+}
 try {
     $configPath = getenv('TUX_PORTAL_CONFIG');
     if (!$configPath) {
@@ -107,6 +113,7 @@ try {
     portal_migrate($db->connection, $config['dataDir']);
     $key = base64_decode($config['encryptionKey'], true);
     if ($key === false || strlen($key) !== 32) throw new RuntimeException('Invalid encryption key');
+    require_once __DIR__ . '/checker.php';
     $ip = hash_hmac('sha256', $_SERVER['REMOTE_ADDR'] ?? 'unknown', $key);
     $route = $_GET['route'] ?? '';
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
@@ -241,6 +248,47 @@ try {
         if ($updated->rowCount() !== 1) reject('Cod expirat, utilizat sau incorect. Generează alt cod în aplicație.', 404);
         reply(['ok' => true]);
     }
+    // Account-level catalogue: checks never require an online or paired device.
+    if ($route === 'lines' && $method === 'GET') {
+        foreach(query($db,"SELECT c.id,c.cipher FROM commands c JOIN devices d ON d.id=c.device_id WHERE d.owner_id=? AND c.action='add' AND c.cipher IS NOT NULL AND c.line_id IS NULL",[$user['id']])->fetchAll() as $old){
+            $lineId=save_line($db,(int)$user['id'],unseal($old['cipher'],$key),$key);
+            query($db,'UPDATE commands SET line_id=? WHERE id=?',[$lineId,$old['id']]);
+        }
+        query($db,"UPDATE lines SET health_status='unknown',check_started_at=NULL WHERE owner_id=? AND health_status='checking' AND check_started_at<?",[$user['id'],time()-60]);
+        $items=query($db,'SELECT id,name,kind,created_at AS createdAt,health_status AS healthStatus,health_checked_at AS healthCheckedAt,health_expires_at AS healthExpiresAt,health_channel_count AS healthChannelCount FROM lines WHERE owner_id=? ORDER BY created_at DESC,id DESC LIMIT 500',[$user['id']])->fetchAll();
+        $legacy=query($db,"SELECT COUNT(*) FROM commands c JOIN devices d ON d.id=c.device_id WHERE d.owner_id=? AND c.action='add' AND c.line_id IS NULL AND c.status NOT IN ('deleted','delete_pending','cancelled')",[$user['id']])->fetchColumn();
+        reply(['lines'=>$items,'legacyCount'=>$legacy]);
+    }
+    if ($route === 'line/save' && $method === 'POST') {
+        limit_requests($db,'line-save:'.$user['id'],100,3600);
+        if(!is_array($body['subscription']??null))reject('Abonament invalid.');
+        if(query($db,'SELECT COUNT(*) FROM lines WHERE owner_id=?',[$user['id']])->fetchColumn()>=500)reject('Limita de 500 de linii a fost atinsă.');
+        $sub=subscription($body['subscription']);
+        try{line_target($sub['type']==='m3u'?$sub['url']:$sub['portalUrl']);}catch(Throwable $ignored){reject('Adresa nu este publică sau nu poate fi rezolvată în DNS.',422);}
+        reply(['id'=>save_line($db,(int)$user['id'],$sub,$key)],201);
+    }
+    if ($route === 'line/check' && $method === 'POST') {
+        limit_requests($db,'server-check:'.$user['id'],100,3600);
+        $id=bounded($body['id']??'',64);
+        $line=query($db,'SELECT * FROM lines WHERE id=? AND owner_id=?',[$id,$user['id']])->fetch();
+        if(!$line)reject('Linie necunoscută.',404);
+        $lock=query($db,"UPDATE lines SET health_status='checking',check_started_at=? WHERE id=? AND owner_id=? AND (check_started_at IS NULL OR check_started_at<?)",[time(),$id,$user['id'],time()-60]);
+        if(!$lock->rowCount())reject('Verificarea este deja în curs.',409);
+        session_write_close();
+        $health=line_health(unseal($line['source_cipher'],$key));
+        query($db,'UPDATE lines SET health_status=?,health_checked_at=?,health_expires_at=?,health_channel_count=?,check_started_at=NULL WHERE id=? AND owner_id=?',[$health['status'],time(),$health['expiresAt'],$health['channelCount'],$id,$user['id']]);
+        reply(['health'=>$health]);
+    }
+    if ($route === 'line/remove' && $method === 'POST') {
+        $id=bounded($body['id']??'',64);
+        $line=query($db,'SELECT id FROM lines WHERE id=? AND owner_id=?',[$id,$user['id']])->fetch();
+        if(!$line)reject('Linie necunoscută.',404);
+        $db->exec('BEGIN IMMEDIATE');
+        query($db,"UPDATE commands SET status='cancelled',cipher=NULL WHERE line_id=? AND status='pending' AND action='add' AND device_id IN (SELECT id FROM devices WHERE owner_id=?)",[$id,$user['id']]);
+        query($db,"UPDATE commands SET line_id='' WHERE line_id=? AND device_id IN (SELECT id FROM devices WHERE owner_id=?)",[$id,$user['id']]);
+        query($db,'DELETE FROM lines WHERE id=? AND owner_id=?',[$id,$user['id']]);
+        $db->exec('COMMIT');reply(['ok'=>true]);
+    }
     $deviceId = $method === 'GET' ? ($_GET['deviceId'] ?? '') : ($body['deviceId'] ?? '');
     if (!is_string($deviceId) || !preg_match('/^[a-f0-9]{32}$/D', $deviceId)) reject('Dispozitiv necunoscut.', 404);
     $device = query($db, 'SELECT id FROM devices WHERE id=? AND owner_id=?', [$deviceId, $user['id']])->fetch();
@@ -253,7 +301,8 @@ try {
         if (query($db, "SELECT COUNT(*) FROM commands WHERE device_id=? AND action='add' AND status='pending'", [$deviceId])->fetchColumn() >= 100) reject('Există deja 100 de abonamente în așteptare.');
         if (!is_array($body['subscription'] ?? null)) reject('Abonament invalid.');
         $sub = subscription($body['subscription']); $id = token(16);
-        query($db, 'INSERT INTO commands(id,device_id,name,kind,cipher,status,created_at) VALUES(?,?,?,?,?,?,?)', [$id, $deviceId, $sub['name'], $sub['type'], seal($sub, $key), 'pending', time()]);
+        $lineId=save_line($db,(int)$user['id'],$sub,$key);
+        query($db, 'INSERT INTO commands(id,device_id,name,kind,cipher,status,created_at,line_id) VALUES(?,?,?,?,?,?,?,?)', [$id, $deviceId, $sub['name'], $sub['type'], seal($sub, $key), 'pending', time(),$lineId]);
         reply(['id' => $id], 201);
     }
     if ($route === 'cancel' && $method === 'POST') {

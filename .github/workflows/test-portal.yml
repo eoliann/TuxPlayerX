@@ -26,6 +26,7 @@ jobs:
           node scripts/package-portal.mjs
           php -l portal/server/api.php
           php -l portal/server/migrations.php
+          php -l portal/server/checker.php
           php -l portal/install.php
       - name: Test real PHP authentication and device delivery
         env:

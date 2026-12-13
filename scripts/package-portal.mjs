@@ -4,7 +4,7 @@ const target = resolve(process.argv[2] || 'portal/dist-package');
 await mkdir(resolve(target, 'public'), { recursive: true });
 await mkdir(resolve(target, 'private'), { recursive: true });
 await cp(resolve('portal/dist'), resolve(target, 'public'), { recursive: true });
-for (const file of ['api.php', 'migrations.php', '.htaccess']) await copyFile(resolve('portal/server', file), resolve(target, 'public', file));
+for (const file of ['api.php', 'migrations.php', 'checker.php', '.htaccess']) await copyFile(resolve('portal/server', file), resolve(target, 'public', file));
 await copyFile(resolve('portal/server/migrations.php'), resolve(target, 'private/migrations.php'));
 await copyFile(resolve('portal/server/schema.sql'), resolve(target, 'private/schema.sql'));
 await copyFile(resolve('portal/install.php'), resolve(target, 'install.php'));

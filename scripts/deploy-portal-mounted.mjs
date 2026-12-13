@@ -18,7 +18,7 @@ const privateDir = join(dirname(publicDir), privateRelative);
 const within = (child, parent) => { const part = relative(parent, child); return part === '' || (!part.startsWith('..' + sep) && part !== '..' && !isAbsolute(part)); };
 if (within(privateDir, publicDir) || within(privateDir, join(dirname(publicDir), 'public_html'))) throw new Error('Private data must be outside web roots');
 const exists = async path => { try { await access(path); return true; } catch { return false; } };
-for (const name of ['index.html', 'api.php', 'migrations.php', '.portal-path.php', 'assets']) if (await exists(join(publicDir, name))) throw new Error('Target already contains website files; no files were overwritten');
+for (const name of ['index.html', 'api.php', 'migrations.php', 'checker.php', '.portal-path.php', 'assets']) if (await exists(join(publicDir, name))) throw new Error('Target already contains website files; no files were overwritten');
 const resume = process.argv.includes('--resume');
 if (await exists(privateDir) && !resume) throw new Error('Private target already exists; refusing to replace credentials or data');
 const output = resolve(outputArg); await mkdir(output, { recursive: true });
@@ -58,6 +58,7 @@ if (pointerRelative.startsWith('../') || isAbsolute(pointerRelative)) throw new 
 await writeFile(join(publicDir, '.portal-path.php'), '<?php\nreturn dirname(__DIR__) . ' + phpQuote('/' + pointerRelative) + ';\n');
 await writeFile(join(publicDir, 'api.php'), await readFile(resolve('portal/server/api.php')));
 await writeFile(join(publicDir, 'migrations.php'), await readFile(resolve('portal/server/migrations.php')));
+await writeFile(join(publicDir, 'checker.php'), await readFile(resolve('portal/server/checker.php')));
 const assets = resolve('portal/dist/assets'); await mkdir(join(publicDir, 'assets'));
 for (const entry of await readdir(assets, { withFileTypes: true })) {
   if (!entry.isFile()) throw new Error('Unexpected non-file asset');

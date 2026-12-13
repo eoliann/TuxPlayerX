@@ -14,9 +14,11 @@ You can cancel pending deliveries or revoke a device in the portal. Revocation p
 
 ## Verify and remove sent subscriptions
 
-In **Verificare linii**, choose **Verifică linia** or **Verifică toate liniile**. The paired device must be running TuxPlayerX 2.2.1 / Android 1.3.1 or newer and have internet access. Checks use that device's saved subscription; the server does not fetch arbitrary submitted URLs or retain the playlist credentials again. Results include the last-check time, available expiry date and channel count.
+In the account-level **Verificare linii** section, add an M3U URL or authorized portal + MAC, then choose **Verifică acum** or **Verifică toate liniile**. Checks run directly on the PHP server and work without any paired or online device. Results and progress update automatically without reloading the page. Batch results appear as each line finishes. The source is encrypted at rest until **Șterge linia din platformă** removes it; pending deliveries for that source are cancelled too.
 
-Functional means the playlist or portal responded with channel metadata. It does not test every video stream. Network failures are reported as unavailable at the time of the check; a valid account with an inaccessible catalogue is inconclusive. No subscription is removed automatically.
+New subscriptions sent to devices are also saved in this account catalogue. Sources that were already acknowledged before this update were intentionally erased, so those URLs must be entered once to enable independent checking. Platform removal leaves already imported device subscriptions and downloaded videos accessible; use the device-history removal below to delete an imported subscription.
+
+Functional means the playlist or portal responded with channel metadata. It does not test each video stream. Server-IP restrictions and temporary network failures can produce an inconclusive result. No line is removed automatically. The checker only uses saved owner-authorized sources, blocks private/reserved destinations, pins validated DNS addresses and revalidates redirects, with bounded response sizes and TLS certificate verification.
 
 Choose **Șterge abonamentul** and confirm to remove a sent subscription from its device. Offline devices receive the request when they reconnect. The portal shows pending deletion until the app acknowledges it. Downloaded videos remain saved. After acknowledgement, **Elimină din istoric** removes the portal history entry too. Receipt tracking prevents an interrupted or replayed add from restoring the removed subscription. Manually added local subscriptions are outside remote deletion's scope.
 

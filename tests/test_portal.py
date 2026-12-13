@@ -245,7 +245,7 @@ class PortalIntegration(unittest.TestCase):
         result = subprocess.run([PHP, '-r', code, str(ROOT / 'portal/server/migrations.php'), str(db_path), str(folder)], capture_output=True)
         self.assertEqual(result.returncode, 0, 'Existing database migration must succeed')
         db = sqlite3.connect(db_path)
-        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 3)
+        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 4)
         self.assertEqual(db.execute('select username,password_hash from users').fetchone(), ('existing', 'fixture-hash'))
         self.assertEqual(db.execute('select owner_id,protocol from devices').fetchone(), (1, 1))
         self.assertEqual(db.execute('select cipher,action,target_id from commands').fetchone(), ('fixture-cipher', 'add', None))
@@ -287,6 +287,47 @@ class PortalIntegration(unittest.TestCase):
         self.call('device/ack', {'id': pending['id'], 'status': 'applied', 'health': {'status': 'functional'}}, key=device['deviceKey'])
         self.assertEqual(self.db.execute('select status from commands where id=?', (pending['targetId'],)).fetchone()[0], 'delete_pending')
         self.call('device/disconnect', {}, key=device['deviceKey'])
+
+    def test_independent_lines_work_without_device_and_reject_internal_networks(self):
+        owner, csrf = self.login()
+        other, other_csrf = self.login('other-user')
+        sub = {'name': 'Independent encrypted source', 'type': 'm3u', 'url': 'https://1.1.1.1/list.m3u?password=PRIVATE_FIXTURE', 'isDefault': False}
+        status, saved = self.call('line/save', {'subscription': sub}, owner, csrf)
+        self.assertEqual(status, 201)
+        line_id = saved['id']
+        self.assertEqual(self.call('line/save', {'subscription': sub}, owner, csrf)[1]['id'], line_id)
+        self.assertTrue(any(row['id'] == line_id for row in self.call('lines', client=owner)[1]['lines']))
+        self.assertFalse(any(row['id'] == line_id for row in self.call('lines', client=other)[1]['lines']))
+        self.assertNotIn('PRIVATE_FIXTURE', json.dumps(self.call('lines', client=owner)[1]))
+        self.assertNotIn('PRIVATE_FIXTURE', self.db.execute('select source_cipher from lines where id=?', (line_id,)).fetchone()[0])
+        self.assertEqual(self.call('line/check', {'id': line_id}, other, other_csrf)[0], 404)
+        self.assertEqual(self.call('line/remove', {'id': line_id}, other, other_csrf)[0], 404)
+        for url in ['http://127.0.0.1/list', 'http://169.254.169.254/latest/meta-data/', 'http://[::1]/list', 'file:///etc/passwd', 'http://2130706433/list', 'http://localhost/list']:
+            self.assertIn(self.call('line/save', {'subscription': dict(sub, url=url)}, owner, csrf)[0], [400, 422])
+        self.assertEqual(self.call('line/remove', {'id': line_id}, owner, csrf)[0], 200)
+        self.assertFalse(any(row['id'] == line_id for row in self.call('lines', client=owner)[1]['lines']))
+
+    def test_checker_blocks_ssrf_and_only_reads_metadata(self):
+        code = r'''
+require $argv[1];
+foreach(['127.0.0.1','10.0.0.1','169.254.169.254','100.64.0.1','224.0.0.1','::1','::ffff:127.0.0.1','64:ff9b::a00:1','2002:7f00:1::'] as $ip) if(line_public_ip($ip))throw new Exception('private/reserved address allowed');
+foreach(['http://127.0.0.1/a','http://[::1]/a','http://2130706433/a','http://0x7f000001/a','http://example.test/a','http://user:pass@1.1.1.1/','file:///etc/passwd',"http://1.1.1.1/\r\nX-Test:1"] as $url){$blocked=false;try{line_target($url,fn($host)=>[['ip'=>'1.1.1.1'],['ip'=>'10.0.0.1']]);}catch(Throwable $e){$blocked=true;}if(!$blocked)throw new Exception('unsafe target allowed');}
+if(line_target('https://1.1.1.1/')[3]!=='1.1.1.1')throw new Exception('valid public target rejected');
+$requests=[];
+$fixture=function($url,$headers)use(&$requests){$requests[]=$url;if(str_contains($url,'player_api.php'))return ['status'=>200,'body'=>'{"user_info":{"auth":1,"status":"Active","exp_date":"1829174400"}}'];return ['status'=>200,'body'=>"#EXTM3U\n#EXTINF:-1,Fixture\nhttps://media.invalid/never-start-this.ts\n"];};
+$health=line_health(['type'=>'m3u','url'=>'https://provider.test/get.php?username=u&password=SECRET'],$fixture);
+if($health['status']!=='functional'||$health['channelCount']!==1||count($requests)!==2||str_contains(json_encode($health),'SECRET'))throw new Exception('metadata check failed');
+foreach($requests as $url)if(str_contains($url,'never-start-this'))throw new Exception('video stream requested');
+$health=line_health(['type'=>'m3u','url'=>'https://provider.test/list.m3u'],fn($url,$headers)=>['status'=>503,'body'=>'temporary failure']);if($health['status']!=='unavailable')throw new Exception('unavailable source marked healthy');
+$health=line_health(['type'=>'m3u','url'=>'https://provider.test/list.m3u'],fn($url,$headers)=>['status'=>200,'body'=>'<html>login required</html>']);if($health['status']==='functional')throw new Exception('HTML login page marked healthy');
+$actions=[];
+$macFixture=function($url,$headers)use(&$actions){parse_str(parse_url($url,PHP_URL_QUERY),$q);$actions[]=$q['action'];$js=match($q['action']){'handshake'=>['token'=>'test-token'],'get_profile'=>['blocked'=>0],'get_main_info'=>['end_date'=>'2027-12-19'],'get_all_channels'=>['data'=>[['id'=>'1','cmd'=>'ffmpeg https://media.invalid/do-not-start.ts']]],default=>[]};return ['status'=>200,'body'=>json_encode(['js'=>$js])];};
+$health=line_health(['type'=>'mac','portalUrl'=>'https://provider.test/c/','macAddress'=>'00:1A:79:00:00:01'],$macFixture);if($health['status']!=='functional'||$health['channelCount']!==1||$health['expiresAt']!=='2027-12-19'||count($actions)!==4)throw new Exception('MAC metadata check failed');
+echo 'safe';
+'''
+        result = subprocess.run([PHP, '-r', code, str(ROOT / 'portal/server/checker.php')], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        self.assertEqual(result.stdout, b'safe')
 
     def test_installer_preserves_existing_website(self):
         target = self.work / 'existing-site'; target.mkdir()
