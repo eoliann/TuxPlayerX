@@ -23,15 +23,15 @@ def render(history, snapshot):
     .a{{fill:#0969da;opacity:.12}}.b{{fill:#0969da}}.bg{{fill:#fff;stroke:#d0d7de}}
     @media (prefers-color-scheme:dark){{.t{{fill:#9198a1}}.h{{fill:#f0f6fc}}.g{{stroke:#3d444d}}.ln,.es{{stroke:#4493f8}}.a,.b{{fill:#4493f8}}.bg{{fill:#0d1117;stroke:#3d444d}}}}
     </style>"""
-    
-    
+
+
     def nice(v):
         if v <= 0:
             return 1
         e = 10 ** math.floor(math.log10(v))
         return next(m * e for m in (1, 2, 2.5, 5, 10) if v <= m * e)
-    
-    
+
+
     def frame(title, sub, ymax, body):
         g = ""
         for i in range(5):
@@ -41,12 +41,12 @@ def render(history, snapshot):
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="{title}">{STYLE}'
                 f'<rect x=".5" y=".5" width="{W-1}" height="{H-1}" rx="8" class="bg"/>'
                 f'<text x="{L}" y="26" class="h">{title}</text><text x="{L}" y="45" class="t">{sub}</text>{g}{body}</svg>')
-    
-    
+
+
     def Y(v, ymax):
         return T + (1 - v / ymax) * (H - T - B)
-    
-    
+
+
     def line_chart():
         d0, d1 = pts[0][0], pts[-1][0]
         span = max((d1 - d0).days, 1)
@@ -73,8 +73,8 @@ def render(history, snapshot):
         if est_until:
             sub += f" · dashed = estimated until {est_until}"
         return frame(f"Download progress · {total:,} total", sub, ymax, body)
-    
-    
+
+
     def cum_at(d):
         v = 0
         for pd_, n, _ in pts:
@@ -83,8 +83,8 @@ def render(history, snapshot):
             else:
                 break
         return v
-    
-    
+
+
     def periods(kind):
         res, d = [], start
         while d <= today:
@@ -98,8 +98,8 @@ def render(history, snapshot):
             res.append((label, cum_at(end) - (cum_at(d - timedelta(days=1)) if d > start else 0)))
             d = nxt
         return res
-    
-    
+
+
     def bar_chart(kind):
         data = periods(kind)
         ymax = nice(max(v for _, v in data))
@@ -126,6 +126,6 @@ def render(history, snapshot):
         if est_until:
             sub += f" · estimated until {est_until}"
         return frame(f"{name} downloads · {total:,} total", sub, ymax, body)
-    
-    
+
+
     return hist, {"chart.svg": line_chart(), "chart-monthly.svg": bar_chart("month"), "chart-yearly.svg": bar_chart("year")}
