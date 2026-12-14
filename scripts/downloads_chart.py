@@ -273,11 +273,11 @@ def summary(state: dict) -> dict:
 
 
 def svg(state: dict, period: str = "daily") -> str:
-    width, height, left, right, top, bottom = 900, 350, 65, 20, 112, 55
+    width, height, left, right, top, bottom = 760, 320, 56, 20, 94, 52
     points = state["daily"]
     if period == "daily":
         rows = [(day["date"], day["totals"]) for day in points]
-        title, subtitle = "Observed application package downloads", "Cumulative observed counters; replaced/deleted asset observations retained"
+        title, subtitle = f"Download progress · {sum(totals(state['assets']).values()):,} total", "Cumulative package downloads · Windows / Linux / Android"
     else:
         groups = {}
         for day in points:
@@ -286,7 +286,7 @@ def svg(state: dict, period: str = "daily") -> str:
             for category in PLATFORMS:
                 bucket[category] += day["increases"][category]
         rows = list(groups.items())
-        title, subtitle = f"{period.title()} observed increases", "UTC observation periods; initial historical counters are excluded from these bars"
+        title, subtitle = f"{period.title()} downloads · {sum(sum(values.values()) for _, values in rows):,} observed", "UTC periods · initial historical counters excluded"
     maximum = max((max(values.values()) for _, values in rows), default=0)
     power = 10 ** math.floor(math.log10(max(maximum, 1)))
     candidate = next(value * power for value in (1, 2, 2.5, 5, 10) if maximum <= value * power)
@@ -294,14 +294,14 @@ def svg(state: dict, period: str = "daily") -> str:
     y = lambda value: height - bottom - value / ymax * (height - top - bottom)
     title = escape(title); desc = escape(summary(state)["definition"])
     output = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc"><title id="title">{title}</title><desc id="desc">{desc}</desc>',
-              '<style>text{font-family:Segoe UI,Arial,sans-serif;fill:#57606a;font-size:12px}.title{font-weight:600;font-size:17px;fill:#1f2328}.grid{stroke:#d0d7de;stroke-width:1}.bg{fill:#fff;stroke:#d0d7de}@media(prefers-color-scheme:dark){text{fill:#b5bec8}.title{fill:#f0f6fc}.grid{stroke:#30363d}.bg{fill:#0d1117;stroke:#30363d}}</style>',
-              f'<rect class="bg" x=".5" y=".5" width="{width-1}" height="{height-1}" rx="9"/><text class="title" x="{left}" y="27">{title}</text>',
-              f'<text x="{left}" y="48">{escape(subtitle)}</text>',
-              f'<text x="{left}" y="68">Updated {escape(state["last_snapshot_at"])} · tracking since {escape(state["started_at"][:10])}</text>']
-    current = totals(state["assets"])
+              '<style>text{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;fill:#57606a;font-size:12px}.title{font-weight:600;font-size:15px;fill:#1f2328}.grid{stroke:#d0d7de;stroke-width:1}.bg{fill:#fff;stroke:#d0d7de}@media(prefers-color-scheme:dark){text{fill:#9198a1}.title{fill:#f0f6fc}.grid{stroke:#3d444d}.bg{fill:#0d1117;stroke:#3d444d}}</style>',
+              f'<rect class="bg" x=".5" y=".5" width="{width-1}" height="{height-1}" rx="8"/><text class="title" x="{left}" y="27">{title}</text>',
+              f'<text x="{left}" y="45">{escape(subtitle)}</text>',
+              f'<text x="{left}" y="63">Updated {escape(state["last_snapshot_at"])} · tracking since {escape(state["started_at"][:10])}</text>']
+    current = totals(state["assets"]) if period == "daily" else {key: sum(values[key] for _, values in rows) for key in PLATFORMS}
     for index, category in enumerate(PLATFORMS):
-        x = left + index * 240
-        output.append(f'<rect x="{x}" y="82" width="10" height="10" fill="{COLORS[category]}"/><text x="{x+17}" y="92">{LABELS[category]} · {current[category]:,}</text>')
+        x = left + index * 220
+        output.append(f'<rect x="{x}" y="74" width="10" height="10" fill="{COLORS[category]}"/><text x="{x+17}" y="84">{LABELS[category]} · {current[category]:,}</text>')
     for index in range(5):
         value = ymax * index / 4; pos = y(value)
         output.append(f'<line class="grid" x1="{left}" x2="{width-right}" y1="{pos:.1f}" y2="{pos:.1f}"/><text x="{left-9}" y="{pos+4:.1f}" text-anchor="end">{value:,.0f}</text>')
@@ -321,15 +321,20 @@ def svg(state: dict, period: str = "daily") -> str:
     for offset, category in enumerate(PLATFORMS):
         if period == "daily":
             coords = " ".join(f"{x_position(index):.1f},{y(values[category]):.1f}" for index, (_, values) in enumerate(rows))
-            output.append(f'<polyline points="{coords}" fill="none" stroke="{COLORS[category]}" stroke-width="2.5"/>')
-            for index, (_, values) in enumerate(rows):
+            if len(rows) > 1:
+                output.append(f'<polygon points="{x_position(0):.1f},{height-bottom} {coords} {x_position(len(rows)-1):.1f},{height-bottom}" fill="{COLORS[category]}" opacity=".08"/>')
+            output.append(f'<polyline points="{coords}" fill="none" stroke="{COLORS[category]}" stroke-width="2.5" stroke-linejoin="round"/>')
+            for index in [len(rows) - 1]:
+                values = rows[index][1]
                 output.append(f'<circle cx="{x_position(index):.1f}" cy="{y(values[category]):.1f}" r="3" fill="{COLORS[category]}"/>')
         else:
             bar = min(32, slot / 4)
             for index, (_, values) in enumerate(rows):
                 x = left + slot * (index + .5) + (offset - 1.5) * bar
                 value = values[category]
-                output.append(f'<rect x="{x:.1f}" y="{y(value):.1f}" width="{bar-1:.1f}" height="{height-bottom-y(value):.1f}" fill="{COLORS[category]}"><title>{LABELS[category]}: {value}</title></rect>')
+                output.append(f'<rect x="{x:.1f}" y="{y(value):.1f}" width="{bar-1:.1f}" height="{height-bottom-y(value):.1f}" rx="2" fill="{COLORS[category]}"><title>{LABELS[category]}: {value}</title></rect>')
+                if slot >= 100:
+                    output.append(f'<text x="{x+(bar-1)/2:.1f}" y="{y(value)-5:.1f}" text-anchor="middle">{value:,}</text>')
     output.append(f'<text x="{left}" y="{height-12}">Package file downloads · not users/installations · no estimated backfill</text></svg>')
     return "".join(output)
 
