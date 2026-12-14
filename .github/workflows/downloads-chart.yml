@@ -2,10 +2,13 @@ name: Downloads chart
 
 on:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '19 * * * *'
   release:
     types: [published, deleted]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/downloads-chart.yml', 'scripts/downloads_chart.py', 'scripts/publish_downloads_stats.py']
   pull_request:
     branches: [main]
     paths: ['.github/workflows/downloads-chart.yml', '.github/workflows/build-*.yml', 'scripts/downloads_chart.py', 'scripts/publish_downloads_stats.py', 'scripts/upload_release_assets.py', 'tests/test_downloads_chart.py', 'tests/test_release_assets.py']
