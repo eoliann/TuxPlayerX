@@ -287,12 +287,27 @@ def svg(state: dict, period: str = "daily") -> str:
             subtitle += f" · dashed = estimated until {estimated_until}"
     else:
         groups = {}
-        for day in state["daily"]:
-            key = day["date"][:7 if period == "monthly" else 4]
-            groups[key] = groups.get(key, 0) + sum(day["increases"].values())
+        historical = state.get("chart_history", [])
+        if historical:
+            cutoff = state["daily"][0]["date"]
+            cumulative = [(item["d"], item["n"]) for item in historical if item["d"] < cutoff]
+            cumulative += [(day["date"], sum(day["totals"].values())) for day in state["daily"]]
+            previous = 0
+            for date, value in cumulative:
+                key = date[:7 if period == "monthly" else 4]
+                groups[key] = groups.get(key, 0) + value - previous
+                previous = value
+            estimated_until = max((item["d"] for item in historical if item.get("e") and item["d"] < cutoff), default=None)
+            subtitle = f"New downloads per {'month' if period == 'monthly' else 'year'} · since {cumulative[0][0]}"
+            if estimated_until:
+                subtitle += f" · estimated until {estimated_until}"
+        else:
+            for day in state["daily"]:
+                key = day["date"][:7 if period == "monthly" else 4]
+                groups[key] = groups.get(key, 0) + sum(day["increases"].values())
+            subtitle = "New package downloads · UTC · initial historical counters excluded"
         rows = list(groups.items())
-        title = f"{period.title()} downloads · {sum(v for _, v in rows):,} observed"
-        subtitle = "New package downloads · UTC · initial historical counters excluded"
+        title = f"{period.title()} downloads · {sum(v for _, v in rows):,} total"
     maximum = max((value for _, value in rows), default=0)
     power = 10 ** math.floor(math.log10(max(maximum, 1)))
     ymax = next(value * power for value in (1, 2, 2.5, 5, 10) if maximum <= value * power)
@@ -366,8 +381,8 @@ def write_outputs(directory: Path, state: dict) -> None:
             integer(item["n"], "legacy chart counter")
         chart_state = {**state, "chart_history": sorted(history, key=lambda item: item["d"])}
     files = {"downloads-state.json": json_bytes(state), "stats.json": json_bytes(info),
-             "chart.svg": svg(chart_state).encode(), "chart-monthly.svg": svg(state, "monthly").encode(),
-             "chart-yearly.svg": svg(state, "yearly").encode(), "downloads_chart.py": LEGACY_SHIM.encode()}
+             "chart.svg": svg(chart_state).encode(), "chart-monthly.svg": svg(chart_state, "monthly").encode(),
+             "chart-yearly.svg": svg(chart_state, "yearly").encode(), "downloads_chart.py": LEGACY_SHIM.encode()}
     for category in (*PLATFORMS, "total"):
         files[f"badge-{category}.json"] = json_bytes({"schemaVersion": 1, "label": f"{LABELS.get(category, 'App packages')} downloads",
                                                      "message": str(info["observed_package_downloads"][category]), "color": "blue", "cacheSeconds": 300})
