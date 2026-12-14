@@ -276,8 +276,15 @@ def svg(state: dict, period: str = "daily") -> str:
     width, height, left, right, top, bottom = 760, 290, 56, 20, 62, 52
     if period == "daily":
         rows = [(day["date"], sum(day["totals"].values())) for day in state["daily"]]
+        historical = state.get("chart_history", [])
+        cutoff = rows[0][0]
+        older = [(item["d"], item["n"]) for item in historical if item["d"] < cutoff]
+        rows = older + rows
+        estimated_until = max((item["d"] for item in historical if item.get("e") and item["d"] < cutoff), default=None)
         title = f"Download progress · {sum(totals(state['assets']).values()):,} total"
-        subtitle = f"Cumulative, daily · observed package downloads since {state['started_at'][:10]}"
+        subtitle = f"Cumulative, daily · since {rows[0][0]}"
+        if estimated_until:
+            subtitle += f" · dashed = estimated until {estimated_until}"
     else:
         groups = {}
         for day in state["daily"]:
@@ -291,7 +298,7 @@ def svg(state: dict, period: str = "daily") -> str:
     ymax = next(value * power for value in (1, 2, 2.5, 5, 10) if maximum <= value * power)
     y = lambda value: top + (1 - value / ymax) * (height - top - bottom)
     output = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc"><title id="title">{escape(title)}</title><desc id="desc">{escape(summary(state)["definition"])}</desc>',
-              '<style>text{font:12px -apple-system,Segoe UI,Helvetica,Arial,sans-serif;fill:#57606a}.title{font-weight:600;font-size:15px;fill:#1f2328}.grid{stroke:#d0d7de;stroke-width:1}.line{stroke:#0969da;stroke-width:2.5;stroke-linejoin:round;fill:none}.area{fill:#0969da;opacity:.12}.blue{fill:#0969da}.bg{fill:#fff;stroke:#d0d7de}@media(prefers-color-scheme:dark){text{fill:#9198a1}.title{fill:#f0f6fc}.grid{stroke:#3d444d}.line{stroke:#4493f8}.area,.blue{fill:#4493f8}.bg{fill:#0d1117;stroke:#3d444d}}</style>',
+              '<style>text{font:12px -apple-system,Segoe UI,Helvetica,Arial,sans-serif;fill:#57606a}.title{font-weight:600;font-size:15px;fill:#1f2328}.grid{stroke:#d0d7de;stroke-width:1}.line{stroke:#0969da;stroke-width:2.5;stroke-linejoin:round;fill:none}.estimated{stroke-dasharray:5 4;opacity:.55}.area{fill:#0969da;opacity:.12}.blue{fill:#0969da}.bg{fill:#fff;stroke:#d0d7de}@media(prefers-color-scheme:dark){text{fill:#9198a1}.title{fill:#f0f6fc}.grid{stroke:#3d444d}.line{stroke:#4493f8}.area,.blue{fill:#4493f8}.bg{fill:#0d1117;stroke:#3d444d}}</style>',
               f'<rect class="bg" x=".5" y=".5" width="{width-1}" height="{height-1}" rx="8"/><text class="title" x="{left}" y="26">{escape(title)}</text><text x="{left}" y="45">{escape(subtitle)}</text>']
     for index in range(5):
         value = ymax * index / 4
@@ -306,7 +313,14 @@ def svg(state: dict, period: str = "daily") -> str:
     if period == "daily":
         coords = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, (_, v) in enumerate(rows))
         if len(rows) > 1:
-            output.append(f'<polygon class="area" points="{x(0):.1f},{height-bottom} {coords} {x(len(rows)-1):.1f},{height-bottom}"/><polyline class="line" points="{coords}"/>')
+            output.append(f'<polygon class="area" points="{x(0):.1f},{height-bottom} {coords} {x(len(rows)-1):.1f},{height-bottom}"/>')
+            estimated = [i for i, (date, _) in enumerate(rows) if estimated_until and date <= estimated_until]
+            last_estimated = estimated[-1] if estimated else 0
+            if estimated:
+                segment = " ".join(f"{x(i):.1f},{y(rows[i][1]):.1f}" for i in estimated)
+                output.append(f'<polyline class="line estimated" points="{segment}"/>')
+            segment = " ".join(f"{x(i):.1f},{y(rows[i][1]):.1f}" for i in range(last_estimated, len(rows)))
+            output.append(f'<polyline class="line" points="{segment}"/>')
         output.append(f'<circle class="blue" cx="{x(len(rows)-1):.1f}" cy="{y(rows[-1][1]):.1f}" r="3.5"/>')
     else:
         bar = min(slot*.7, 60)
@@ -339,8 +353,20 @@ def json_bytes(value) -> bytes:
 
 def write_outputs(directory: Path, state: dict) -> None:
     info = summary(state)
+    chart_state = state
+    history_path = directory / "legacy-history.json"
+    if not history_path.exists():
+        history_path = directory / "history.json"
+    if history_path.exists():
+        history = read_json(history_path)
+        if not isinstance(history, list):
+            raise DataError("Invalid legacy chart history")
+        for item in history:
+            datetime.strptime(item["d"], "%Y-%m-%d")
+            integer(item["n"], "legacy chart counter")
+        chart_state = {**state, "chart_history": sorted(history, key=lambda item: item["d"])}
     files = {"downloads-state.json": json_bytes(state), "stats.json": json_bytes(info),
-             "chart.svg": svg(state).encode(), "chart-monthly.svg": svg(state, "monthly").encode(),
+             "chart.svg": svg(chart_state).encode(), "chart-monthly.svg": svg(state, "monthly").encode(),
              "chart-yearly.svg": svg(state, "yearly").encode(), "downloads_chart.py": LEGACY_SHIM.encode()}
     for category in (*PLATFORMS, "total"):
         files[f"badge-{category}.json"] = json_bytes({"schemaVersion": 1, "label": f"{LABELS.get(category, 'App packages')} downloads",
