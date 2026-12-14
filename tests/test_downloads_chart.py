@@ -64,6 +64,31 @@ class DownloadStatistics(unittest.TestCase):
             self.assertNotIn('nan', text.lower()); self.assertNotIn('inf,', text.lower())
             if kind != 'daily': self.assertIn('initial historical counters', text)
 
+    def test_archived_history_is_included_in_all_charts_without_changing_ledger(self):
+        state = chart.apply_snapshot(None, snapshot([asset(1, count=10)]))
+        state = chart.apply_snapshot(state, snapshot([asset(1, count=14)], '2027-01-03T10:00:00Z'))
+        baseline = state['baseline'].copy()
+        historical = [{'d': '2026-04-26', 'n': 0, 'e': 1},
+                      {'d': '2026-05-01', 'n': 4, 'e': 1},
+                      {'d': '2026-12-12', 'n': 8}]
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            (directory / 'legacy-history.json').write_text(json.dumps(historical))
+            chart.write_outputs(directory, state)
+            daily = (directory / 'chart.svg').read_text(encoding='utf-8')
+            monthly = (directory / 'chart-monthly.svg').read_text(encoding='utf-8')
+            yearly = (directory / 'chart-yearly.svg').read_text(encoding='utf-8')
+            self.assertIn('2026-04-26', daily)
+            self.assertIn('line estimated', daily)
+            self.assertIn('2026-04', monthly)
+            self.assertIn('2026-05', monthly)
+            for svg in [monthly, yearly]:
+                self.assertIn('14 total', svg)
+                self.assertIn('estimated until 2026-05-01', svg)
+                ET.fromstring(svg)
+            self.assertEqual(chart.read_json(directory / 'downloads-state.json')['baseline'], baseline)
+            self.assertNotIn('chart_history', chart.read_json(directory / 'downloads-state.json'))
+
     def test_zero_downloads_is_valid(self):
         state = chart.apply_snapshot(None, snapshot([]))
         self.assertEqual(chart.summary(state)['observed_package_downloads']['total'], 0)
