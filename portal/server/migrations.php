@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** Preserve existing users, device keys and deliveries when adding deletion support. */
 function portal_migrate(SQLite3 $db, string $dataDir): void {
     $version=(int)$db->querySingle('PRAGMA user_version');
-    if ($version >= 6) return;
+    if ($version >= 7) return;
     if($version<5 && (int)$db->querySingle('SELECT COUNT(*) FROM users')>0 && !is_file($dataDir.'/portal-before-accounts.sqlite3')){
         $backupPath=$dataDir.'/portal-before-accounts.sqlite3';$temporary=$backupPath.'.'.bin2hex(random_bytes(6)).'.tmp';$backup=new SQLite3($temporary);
         if(!$db->backup($backup)){$backup->close();unlink($temporary);throw new RuntimeException('Account migration backup failed');}
@@ -40,6 +40,7 @@ function portal_migrate(SQLite3 $db, string $dataDir): void {
         $db->exec('CREATE TABLE IF NOT EXISTS admin_events(id INTEGER PRIMARY KEY,actor_id INTEGER, target_id INTEGER,action TEXT NOT NULL,created_at INTEGER NOT NULL)');
         $columns=[];$result=$db->query('PRAGMA table_info(lines)');while($row=$result->fetchArray(SQLITE3_ASSOC))$columns[]=$row['name'];
         if(!in_array('health_reason',$columns,true))$db->exec('ALTER TABLE lines ADD COLUMN health_reason TEXT');
-        $db->exec('PRAGMA user_version=6; COMMIT');
+        $db->exec('CREATE TABLE IF NOT EXISTS watchlists(line_id TEXT PRIMARY KEY REFERENCES lines(id) ON DELETE CASCADE,revision INTEGER NOT NULL,cipher TEXT NOT NULL)');
+        $db->exec('PRAGMA user_version=7; COMMIT');
     } catch (Throwable $error) { $db->exec('ROLLBACK'); throw $error; }
 }

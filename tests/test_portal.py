@@ -123,6 +123,37 @@ class PortalIntegration(unittest.TestCase):
         client, csrf = self.login(name)
         return name, email, client, csrf
 
+    def test_watchlist_follows_the_delivered_line_and_merges_device_changes(self):
+        owner, csrf = self.login()
+        a, b, outsider = self.device(), self.device(), self.device()
+        self.pair(*self.login('other-user'), outsider)
+        sub = {'name': 'Watchlist', 'type': 'mac', 'portalUrl': 'https://1.1.1.1/watch', 'macAddress': '00:1A:79:11:22:33'}
+        line = self.call('line/save', {'subscription': sub}, owner, csrf)[1]['id']
+
+        def sync(device, *changes):
+            return self.call('device/watchlist', {'commandId': device['command'], 'changes': changes}, key=device['deviceKey'])
+
+        for device in (a, b):
+            self.pair(owner, csrf, device)
+            device['command'] = self.call('line/send', {'id': line, 'deviceId': device['deviceId']}, owner, csrf)[1]['id']
+            self.assertEqual(sync(device)[0], 404)
+            self.call('device/ack', {'id': device['command'], 'status': 'applied'}, key=device['deviceKey'])
+        outsider['command'] = a['command']
+        self.assertEqual(sync(outsider)[0], 404)
+        movie = {'token': secrets.token_hex(16), 'remove': False, 'item': {'id': '42', 'kind': 'movie', 'name': 'Private Film', 'cmd': 'vod 42'}}
+        series = {'token': secrets.token_hex(16), 'remove': False, 'item': {'id': '42', 'kind': 'series', 'name': 'Show', 'episodes': [1, 2]}}
+        self.assertEqual(sync(a, movie)[1]['revision'], 1)
+        self.assertEqual(sync(b, series)[1]['items'], [series['item'], movie['item']])
+        poll = self.call('device/poll', {'protocol': 2, 'watchlists': True}, key=a['deviceKey'])[1]
+        self.assertEqual(poll['watchlists'], [{'commandId': a['command'], 'revision': 2}])
+        self.assertEqual(sync(b, dict(movie, remove=True, token=secrets.token_hex(16)))[0], 200)
+        self.assertEqual(sync(a, movie)[1], {'revision': 3, 'items': [series['item']]})
+        self.assertEqual(sync(b, dict(series, item={'kind': 'other'}))[0], 400)
+        self.assertNotIn('Show', self.db.execute('select cipher from watchlists where line_id=?', (line,)).fetchone()[0])
+        self.assertEqual(self.call('line/remove', {'id': line}, owner, csrf)[0], 200)
+        self.assertEqual(sync(a)[0], 404)
+        self.assertIsNone(self.db.execute('select * from watchlists where line_id=?', (line,)).fetchone())
+
     def test_public_registration_requires_email_and_cannot_grant_admin(self):
         name, email, client, csrf = self.register_fixture()
         row = self.db.execute('select id,role,status,email_verified from users where username=?', (name,)).fetchone()
@@ -422,7 +453,7 @@ $text="#EXTM3U\n#EXTINF:-1,Fixture\nhttps://media.invalid/not-opened.ts\n";$comp
         self.assertEqual(result.returncode, 0, 'Existing database migration must succeed')
         db = sqlite3.connect(db_path)
         self.addCleanup(db.close)
-        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 6)
+        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 7)
         self.assertEqual(db.execute('select username,password_hash,role,status from users').fetchone(), ('existing', 'fixture-hash', 'admin', 'active'))
         self.assertTrue((folder / 'portal-before-accounts.sqlite3').is_file())
         self.assertEqual(db.execute('select owner_id,protocol from devices').fetchone(), (1, 1))

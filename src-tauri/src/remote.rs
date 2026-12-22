@@ -29,7 +29,43 @@ pub struct RemoteStatus {
 #[serde(rename_all = "camelCase")]
 struct Registration { device_id: String, device_key: String, pair_code: String, expires_at: i64 }
 #[derive(Deserialize)]
-struct Delivery { paired: bool, owner: Option<String>, commands: Vec<Command> }
+struct Delivery {
+    paired: bool, owner: Option<String>, commands: Vec<Command>,
+    #[serde(default)] watchlists: Vec<WatchlistLink>,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchlistLink {
+    command_id: String,
+    revision: u64,
+    #[serde(skip_deserializing)] subscription_id: i64,
+}
+
+// Resolve portal delivery IDs only within the current pairing. Device credentials never enter the webview.
+fn watchlist_subscription(app: &tauri::AppHandle, local: &Local, id: &str) -> Option<i64> {
+    if !local.paired || !hex(id, 32) { return None; }
+    let state = app.state::<AppState>();
+    let db = state.db.lock().ok()?;
+    db.remote_subscription(&command_key(local, id)).ok().flatten()?.id
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct WatchlistSnapshot {
+    revision: u64,
+    items: Vec<crate::models::VodItem>,
+}
+
+#[tauri::command]
+pub async fn remote_watchlist(app: tauri::AppHandle, service: State<'_, RemoteService>,
+    command_id: String, subscription_id: i64, changes: Vec<serde_json::Value>) -> Result<WatchlistSnapshot, String> {
+    let _guard = service.gate.lock().await;
+    let local = load(&app)?.ok_or("Device disconnected.")?;
+    if watchlist_subscription(&app, &local, &command_id) != Some(subscription_id) {
+        return Err("Watchlist association changed.".into());
+    }
+    let body = serde_json::json!({"commandId": command_id, "changes": changes});
+    request(&local.portal_url, "device/watchlist", Some(&local.device_key), body).await
+}
 #[derive(Deserialize)]
 struct Command {
     id: String,
@@ -168,7 +204,7 @@ pub async fn remote_pair_start(app: tauri::AppHandle, service: State<'_, RemoteS
 async fn sync(app: &tauri::AppHandle, service: &RemoteService) -> Result<usize, String> {
     let _guard = service.gate.lock().await;
     let Some(mut local) = load(app)? else { return Ok(0); };
-    let delivery: Delivery = request(&local.portal_url, "device/poll", Some(&local.device_key), serde_json::json!({"protocol":2})).await?;
+    let delivery: Delivery = request(&local.portal_url, "device/poll", Some(&local.device_key), serde_json::json!({"protocol":2,"watchlists":true})).await?;
     if delivery.commands.len() > 20 || (!delivery.paired && !delivery.commands.is_empty()) { return Err("Invalid device delivery.".into()); }
     if local.paired != delivery.paired || local.owner != delivery.owner {
         local.paired = delivery.paired; local.owner = delivery.owner; save(app, &local)?;
@@ -205,6 +241,11 @@ async fn sync(app: &tauri::AppHandle, service: &RemoteService) -> Result<usize, 
         let result: Result<serde_json::Value, String> = request(&local.portal_url, "device/ack", Some(&local.device_key), serde_json::json!({"id":command.id,"status":status,"health":health})).await;
         if let Err(error) = result { receipt_error = Some(error); break; }
     }
+    let links: Vec<_> = delivery.watchlists.into_iter().filter_map(|mut link| {
+        link.subscription_id = watchlist_subscription(app, &local, &link.command_id)?;
+        Some(link)
+    }).collect();
+    let _ = app.emit("remote-watchlists", links);
     let mut runtime = service.runtime.lock().map_err(|_| "Device state unavailable.")?;
     runtime.last_sync = Some(chrono::Utc::now().timestamp()); runtime.error = receipt_error.clone();
     if let Some(error) = receipt_error { return Err(error); }
@@ -227,6 +268,7 @@ pub async fn remote_disconnect(app: tauri::AppHandle, service: State<'_, RemoteS
     let path = path(&app)?;
     if path.exists() { std::fs::remove_file(path).map_err(|_| "Could not remove local device association.")?; }
     *service.runtime.lock().map_err(|_| "Device state unavailable.")? = Runtime::default();
+    let _ = app.emit("remote-watchlists", Vec::<WatchlistLink>::new());
     Ok(())
 }
 
@@ -243,6 +285,31 @@ pub fn start(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn watchlist_protocol_accepts_old_portals_and_uses_local_subscription_ids() {
+        let mut poll = serde_json::json!({"paired": true, "owner": "test", "commands": []});
+        let old: Delivery = serde_json::from_value(poll.clone()).unwrap();
+        assert!(old.watchlists.is_empty());
+        poll["watchlists"] = serde_json::json!([{
+            "commandId": "a".repeat(32), "revision": 7, "subscriptionId": 999
+        }]);
+        let delivery: Delivery = serde_json::from_value(poll).unwrap();
+        let mut link = delivery.watchlists[0].clone();
+        assert_eq!(link.subscription_id, 0);
+        link.subscription_id = 42;
+        assert_eq!(serde_json::to_value(link).unwrap(), serde_json::json!({
+            "commandId": "a".repeat(32), "revision": 7, "subscriptionId": 42
+        }));
+        let snapshot: WatchlistSnapshot = serde_json::from_value(serde_json::json!({
+            "revision": 7, "items": [
+                {"id": "1", "kind": "movie", "name": "Film", "cmd": "vod 1"},
+                {"id": "1", "kind": "series", "name": "Series", "episodes": [1, 2]}
+            ]
+        })).unwrap();
+        assert_eq!(snapshot.items[1].episodes, Some(vec![1, 2]));
+        assert_eq!(snapshot.items[0].cmd.as_deref(), Some("vod 1"));
+    }
+
     #[test]
     fn remote_protocol_rejects_execution_actions_and_supports_legacy_adds() {
         let value = serde_json::json!({"id":"a".repeat(32),"subscription":{"name":"Test","type":"m3u","url":"https://example.test/list.m3u","isDefault":false}});

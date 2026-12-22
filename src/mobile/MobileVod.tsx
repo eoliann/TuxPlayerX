@@ -1,5 +1,6 @@
+import { useWatchlist, Watchlist, WatchlistButton } from '../core/components/Watchlist';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeft, Clapperboard, Download, Film, Play, RefreshCw, Search, Star, Tv } from 'lucide-react';
+import { ArrowLeft, Bookmark, Clapperboard, Download, Film, Play, RefreshCw, Search, Star, Tv } from 'lucide-react';
 import { SeriesEpisode, SeriesInfo, Subscription, VodCategory, VodDetails, VodItem, VodKind, VodPlayRequest } from '../core/types';
 import type { SubtitleContext } from '../core/subtitles';
 import { type DownloadEntry } from '../core/downloads';
@@ -27,6 +28,8 @@ const OVERSCAN_ROWS = 2;
 export function MobileVod({ reloadToken, onStatus }: Props) {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [subscriptionId, setSubscriptionId] = useState<number | null>(null);
+  const list = useWatchlist(subscriptionId);
+  useEffect(() => { setSelected(null); }, [subscriptionId]);
   const [kind, setKind] = useState<VodKind>('movie');
   const [categories, setCategories] = useState<VodCategory[]>([]);
   const [categoryId, setCategoryId] = useState(ALL_CATEGORIES);
@@ -41,6 +44,7 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
   const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
   const [downloadError, setDownloadError] = useState('');
   const [busy, setBusy] = useState('');
+  useBackHandler(list.visible && !library, () => list.setVisible(false));
   useBackHandler(library, () => setLibrary(false));
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 350);
@@ -159,7 +163,12 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
 
   return (
     <div className="flex h-full flex-col">
-      <button type="button" className="btn-secondary m-3 shrink-0" onClick={() => setLibrary(!library)}><Download size={18} /> {library ? 'Back to catalogue' : `Downloads (${downloads.length})`}</button>
+      <div className="m-3 flex shrink-0 flex-wrap gap-2">
+        {!library && <button type="button" className="btn-secondary flex-1" aria-pressed={list.visible} onClick={() => list.setVisible(!list.visible)}>
+          <Bookmark size={16} fill={list.visible ? 'currentColor' : 'none'} /> Watchlist ({list.items.length})
+        </button>}
+        <button type="button" className="btn-secondary flex-1" onClick={() => setLibrary(!library)}><Download size={18} /> {library ? 'Back to catalogue' : `Downloads (${downloads.length})`}</button>
+      </div>
       {library ? <div className="flex min-h-0 flex-1 p-3"><DownloadLibrary entries={downloads} error={downloadError} busy={busy} onPlay={playOffline} onCancel={id => void removeDownload(id, true)} onDelete={id => void removeDownload(id, false)} /></div> : <>
       <div className="space-y-2 border-b border-white/10 p-3 light:border-slate-200">
         <div className="flex gap-2">
@@ -168,23 +177,23 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
               <option key={sub.id} value={sub.id}>{sub.name}</option>
             ))}
           </select>
-          <button type="button" onClick={() => loadItems(1, true)} className="btn-secondary shrink-0 px-3" aria-label="Reload from provider">
+          {!list.visible && <button type="button" onClick={() => loadItems(1, true)} className="btn-secondary shrink-0 px-3" aria-label="Reload from provider">
             <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-          </button>
+          </button>}
         </div>
         <div className="grid grid-cols-2 gap-2">
           {(['movie', 'series'] as VodKind[]).map((value) => (
             <button
               key={value}
               type="button"
-              onClick={() => setKind(value)}
-              className={cn('flex items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-sm font-black', kind === value ? 'bg-cyan-400 text-slate-950' : 'bg-white/5 light:bg-slate-200')}
+              onClick={() => { list.setVisible(false); setKind(value); }}
+              className={cn('flex items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-sm font-black', !list.visible && kind === value ? 'bg-cyan-400 text-slate-950' : 'bg-white/5 light:bg-slate-200')}
             >
               {value === 'movie' ? <Film size={16} /> : <Tv size={16} />} {value === 'movie' ? 'Movies' : 'Series'}
             </button>
           ))}
         </div>
-        <div className="flex gap-2">
+        {!list.visible && <div className="flex gap-2">
           <div className="w-2/5 shrink-0">
             <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="field" aria-label="Category">
               {categories.length === 0 && <option value={ALL_CATEGORIES}>{error ? 'No categories' : 'Loading...'}</option>}
@@ -197,10 +206,15 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} className="field" style={{ paddingLeft: '2.25rem' }} placeholder={kind === 'movie' ? 'Search movies' : 'Search series'} />
           </div>
-        </div>
+        </div>}
       </div>
 
-      {error ? (
+      {list.visible ? (
+        <Watchlist key={subscriptionId} list={list}>
+          {(titles, filter) => <PosterGrid showKind subscriptionId={subscriptionId ?? 0} items={titles}
+            resetKey={filter} loading={false} onOpen={setSelected} onNearEnd={() => {}} />}
+        </Watchlist>
+      ) : error ? (
         <div className="grid flex-1 place-items-center p-6 text-center text-sm text-slate-400">
           <div>
             <Clapperboard className="mx-auto mb-3 text-slate-600" size={36} />
@@ -220,11 +234,12 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
         />
       )}
 
-      {hasMore && <button className="btn-secondary m-3" disabled={loading} onClick={() => void loadItems(nextPage)}>Load more titles</button>}
+      {!list.visible && hasMore && <button className="btn-secondary m-3" disabled={loading} onClick={() => void loadItems(nextPage)}>Load more titles</button>}
       </>}
 
       {selected && subscriptionId != null && (
         <VodDetailsSheet
+          list={list}
           subscriptionId={subscriptionId}
           item={selected}
           onClose={() => setSelected(null)}
@@ -245,12 +260,13 @@ interface PosterGridProps {
   items: VodItem[];
   resetKey: string;
   loading: boolean;
+  showKind?: boolean;
   onOpen: (item: VodItem) => void;
   onNearEnd: () => void;
 }
 
 /** Poster grid that only renders the rows on screen (providers can list tens of thousands of titles). */
-function PosterGrid({ subscriptionId, items, resetKey, loading, onOpen, onNearEnd }: PosterGridProps) {
+function PosterGrid({ showKind, subscriptionId, items, resetKey, loading, onOpen, onNearEnd }: PosterGridProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 360, height: 600 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -305,6 +321,7 @@ function PosterGrid({ subscriptionId, items, resetKey, loading, onOpen, onNearEn
                 style={{ top: row * rowHeight, left: column * (cardWidth + CARD_GAP), width: cardWidth }}
               >
                 <Poster src={item.poster} name={item.name} className="w-full rounded-2xl" style={{ height: cardWidth * 1.5 }} />
+                {showKind && <span className="absolute left-1.5 top-1.5 rounded-full bg-black/80 px-2 py-1 text-[10px] font-bold text-white">{item.kind === 'movie' ? 'Movie' : 'Series'}</span>}
                 {saved && (
                   <span className="mt-1 block h-1 overflow-hidden rounded bg-white/10">
                     <span className="block h-full bg-cyan-400" style={{ width: `${(saved.time / saved.duration) * 100}%` }} />
@@ -323,6 +340,7 @@ function PosterGrid({ subscriptionId, items, resetKey, loading, onOpen, onNearEn
 }
 
 interface DetailsProps {
+  list: ReturnType<typeof useWatchlist>;
   subscriptionId: number;
   item: VodItem;
   playbackKey?: string;
@@ -332,7 +350,7 @@ interface DetailsProps {
   downloading: boolean;
 }
 
-function VodDetailsSheet({ subscriptionId, item, playbackKey, onClose, onPlay, onDownload, downloading }: DetailsProps) {
+function VodDetailsSheet({ list, subscriptionId, item, playbackKey, onClose, onPlay, onDownload, downloading }: DetailsProps) {
   const [details, setDetails] = useState<VodDetails | null>(null);
   const [series, setSeries] = useState<SeriesInfo | null>(null);
   const [seasonIndex, setSeasonIndex] = useState(0);
@@ -373,6 +391,7 @@ function VodDetailsSheet({ subscriptionId, item, playbackKey, onClose, onPlay, o
         <Poster src={series?.poster || item.poster} name={item.name} className="mx-auto aspect-[2/3] w-40 shrink-0 rounded-2xl sm:mx-0 sm:w-52" />
         <div className="min-w-0 flex-1">
           <h2 className="text-2xl font-black">{item.name}</h2>
+          <WatchlistButton list={list} item={item} />
           <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-400">
             {(details?.releaseDate || item.year) && <span>{details?.releaseDate || item.year}</span>}
             {details?.duration && <span>{details.duration}</span>}

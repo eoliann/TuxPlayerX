@@ -1,5 +1,6 @@
+import { useWatchlist, Watchlist, WatchlistButton } from '../../core/components/Watchlist';
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Clapperboard, Download, ExternalLink, Film, Play, RefreshCw, Search, Star, Tv, X } from 'lucide-react';
+import { ArrowLeft, Bookmark, Clapperboard, Download, ExternalLink, Film, Play, RefreshCw, Search, Star, Tv, X } from 'lucide-react';
 import { SeriesEpisode, SeriesInfo, Subscription, VodCategory, VodDetails, VodItem, VodKind, VodPlayRequest } from '../../core/types';
 import { api } from '../../core/api';
 import { cn } from '../../core/utils';
@@ -34,6 +35,8 @@ const CARD_GAP = 14;
 export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps) {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [subId, setSubId] = useState<number | ''>('');
+  const list = useWatchlist(subId);
+  useEffect(() => { setSelected(null); }, [subId]);
   const [kind, setKind] = useState<VodKind>('movie');
   const [categories, setCategories] = useState<VodCategory[]>([]);
   const [categoryId, setCategoryId] = useState('*');
@@ -252,22 +255,27 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
           {(['movie', 'series'] as VodKind[]).map((value) => (
             <button
               key={value}
-              onClick={() => { setLibraryVisible(false); setKind(value); }}
-              className={cn('flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-black', kind === value ? 'bg-cyan-400 text-slate-950' : 'bg-white/5 light:bg-slate-100')}
+              onClick={() => { setSelected(null); list.setVisible(false); setLibraryVisible(false); setKind(value); }}
+              className={cn('flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-black', !list.visible && kind === value ? 'bg-cyan-400 text-slate-950' : 'bg-white/5 light:bg-slate-100')}
             >
               {value === 'movie' ? <Film size={15} /> : <Tv size={15} />} {value === 'movie' ? 'Movies' : 'Series'}
             </button>
           ))}
         </div>
+        <button type="button" disabled={!subId} aria-pressed={list.visible && !libraryVisible}
+          onClick={() => { setSelected(null); setLibraryVisible(false); list.setVisible(libraryVisible || !list.visible); }}
+          className={cn('mb-2 flex items-center justify-center gap-2 rounded-xl py-2 text-sm font-bold', list.visible && !libraryVisible ? 'bg-cyan-400 text-slate-950' : 'bg-white/5 light:bg-slate-100')}>
+          <Bookmark size={15} /> Watchlist ({list.items.length})
+        </button>
         <input value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} placeholder="Filter categories..." className="mb-2 w-full rounded-xl border border-white/10 bg-slate-900 px-3 py-2 text-sm outline-none light:border-slate-200 light:bg-white" />
         <div className="min-h-0 flex-1 space-y-1 overflow-auto pr-1">
           {filteredCategories.map((category) => (
             <button
               key={category.id}
-              onClick={() => setCategoryId(category.id)}
+              onClick={() => { setSelected(null); setLibraryVisible(false); list.setVisible(false); setCategoryId(category.id); }}
               className={cn(
                 'w-full truncate rounded-xl px-3 py-2 text-left text-sm',
-                categoryId === category.id ? 'bg-cyan-400/15 font-bold text-cyan-200 light:text-cyan-800' : 'hover:bg-white/5 light:hover:bg-slate-100',
+                !list.visible && categoryId === category.id ? 'bg-cyan-400/15 font-bold text-cyan-200 light:text-cyan-800' : 'hover:bg-white/5 light:hover:bg-slate-100',
               )}
             >
               {category.name}
@@ -278,7 +286,12 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
       </section>
 
       <section className="relative flex min-h-0 flex-col rounded-[2rem] border border-white/10 bg-white/[0.04] p-4 light:border-slate-200 light:bg-white">
-        {libraryVisible ? <DownloadLibrary entries={downloads} error={downloadError} busy={downloadBusy} onPlay={playDownload} onCancel={id => void removeDownload(id, true)} onDelete={id => void removeDownload(id, false)} /> : <>
+        {libraryVisible ? <DownloadLibrary entries={downloads} error={downloadError} busy={downloadBusy} onPlay={playDownload} onCancel={id => void removeDownload(id, true)} onDelete={id => void removeDownload(id, false)} /> : list.visible ? (
+          <Watchlist key={subId} list={list}>
+            {(titles, filter) => <PosterGrid showKind items={titles} progress={progress} subId={subId}
+              resetKey={filter} onOpen={openItem} footer={null} empty="" />}
+          </Watchlist>
+        ) : <>
         <form className="mb-3 flex items-center gap-3" onSubmit={event => { event.preventDefault(); void loadItems(1); }}>
           <div className="relative flex-1">
             <Search className="absolute left-3 top-3 text-slate-500" size={16} />
@@ -334,6 +347,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
               </div>
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <h2 className="text-2xl font-black">{selected.name}</h2>
+                <WatchlistButton list={list} item={selected} />
                 <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-400">
                   {(details?.releaseDate || selected.year) && <span>{details?.releaseDate || selected.year}</span>}
                   {details?.duration && <span>{details.duration}</span>}
@@ -462,11 +476,12 @@ interface PosterGridProps {
   resetKey: string;
   footer: ReactNode;
   empty: string;
+  showKind?: boolean;
   onOpen: (item: VodItem) => void;
 }
 
 /** Virtualized poster grid: only the visible rows of cards are rendered. */
-function PosterGrid({ items, progress, subId, resetKey, footer, empty, onOpen }: PosterGridProps) {
+function PosterGrid({ showKind, items, progress, subId, resetKey, footer, empty, onOpen }: PosterGridProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -510,6 +525,7 @@ function PosterGrid({ items, progress, subId, resetKey, footer, empty, onOpen }:
                   >
                     <div className="relative">
                       <Poster src={item.poster} name={item.name} className="h-[225px] w-full rounded-xl transition-transform group-hover:scale-[1.03]" />
+                      {showKind && <span className="absolute left-1.5 top-1.5 rounded-full bg-black/80 px-2 py-1 text-[10px] font-bold text-white">{item.kind === 'movie' ? 'Movie' : 'Series'}</span>}
                       {item.rating && (
                         <span className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                           <Star size={9} fill="currentColor" /> {item.rating}

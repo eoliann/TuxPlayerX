@@ -9,6 +9,7 @@
     "allow-remote-status",
     "allow-remote-pair-start",
     "allow-remote-sync",
+    "allow-remote-watchlist",
     "allow-remote-disconnect",
     "allow-download-list",
     "allow-download-start",

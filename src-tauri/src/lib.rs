@@ -871,6 +871,7 @@ pub fn run() {
             remote::remote_status,
             remote::remote_pair_start,
             remote::remote_sync,
+            remote::remote_watchlist,
             remote::remote_disconnect,
             downloads::download_list,
             downloads::download_start,

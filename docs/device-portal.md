@@ -12,6 +12,16 @@ The optional HTTPS portal sends new subscriptions to paired TuxPlayerX devices o
 
 You can cancel pending deliveries or revoke a device in the portal. Revocation prevents further delivery and does not erase the device's existing subscriptions or files. **Disconnect** in the app removes its local association. If the server was offline during disconnect, revoke the old association from the web portal too.
 
+## Watchlist sync
+
+Pair each device to the same account and send the same saved line to each one. Once both devices acknowledge delivery, open **Movies & Series**, select the imported subscription and choose **Add to watchlist** on a movie or series. **Watchlist** shows the saved titles for that line. Manually entered subscriptions and older imports without a saved line stay local.
+
+The app merges existing local titles on first sync. It stores offline edits on the device and retries them during portal polling. Changes to different titles are combined. For the same title, the last change processed by the portal wins. With both apps open, allow a polling cycle (about 15 seconds) after delivery or an edit. **Settings → Device Portal → Sync now** starts an immediate check.
+
+The portal stores an encrypted list per saved line, including title IDs, display metadata, poster URLs and provider playback metadata such as MAC commands and episode numbers. Videos and viewing progress stay on the device. Disconnecting leaves the local list in place. Deleting the saved line from the portal deletes its server copy. Use a separate line for a different catalogue, as editing an existing line retains its list.
+
+Upgrade the portal API and migrations together (SQLite schema 7), then update the player on each device. Older portal versions continue to provide subscription delivery without watchlist sync.
+
 ## Verify and remove sent subscriptions
 
 In the account-level **Verificare linii** section, add an M3U URL or authorized portal + MAC, then press **Verifică acum** on that individual line. Verification never starts automatically and there is no batch-check action. Checks run directly on the PHP server and work without any paired or online device. The selected result appears in place without reloading the page. The catalogue does not poll in the background or retry failed checks automatically. A request exceeding 25 seconds ends with a visible error and permits another manual attempt. The source is encrypted at rest until **Șterge linia din platformă** removes it; pending deliveries for that source are cancelled too.

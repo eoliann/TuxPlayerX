@@ -80,6 +80,56 @@ function unseal(string $data, string $key): array {
     return json_decode($plain, true, 16, JSON_THROW_ON_ERROR);
 }
 
+// The authenticated device must have received this exact line. Never accept an owner or line ID from the client.
+function device_watchlist(PortalDb $db, array $device, array $body, string $key): never {
+    $command = bounded($body['commandId'] ?? '', 32);
+    $changes = $body['changes'] ?? [];
+    if (!is_array($changes) || !array_is_list($changes) || count($changes) > 40) reject('Modificări Watchlist invalide.');
+    foreach ($changes as $change) {
+        $item = $change['item'] ?? null;
+        if (!is_array($item) || !is_bool($change['remove'] ?? null)
+            || !is_string($change['token'] ?? null) || !preg_match('/^[a-f0-9]{32}$/D', $change['token'])
+            || !in_array($item['kind'] ?? null, ['movie','series'], true)
+            || !is_string($item['id'] ?? null) || $item['id'] === '' || strlen($item['id']) > 512
+            || !is_string($item['name'] ?? null) || strlen($item['name']) > 1024) reject('Titlu Watchlist invalid.');
+        foreach (['poster','year','rating','extension','cmd'] as $field) {
+            if (isset($item[$field]) && !is_string($item[$field])) reject('Metadate Watchlist invalide.');
+        }
+        if (isset($item['poster']) && !preg_match('~^https?://~i', $item['poster'])) reject('Poster invalid.');
+        if (isset($item['episodes']) && (!is_array($item['episodes']) || !array_is_list($item['episodes'])
+            || count(array_filter($item['episodes'], 'is_int')) !== count($item['episodes']))) reject('Episoade invalide.');
+    }
+    $db->exec('BEGIN IMMEDIATE');
+    $row = query($db, "SELECT l.id,w.revision,w.cipher FROM commands c JOIN lines l ON l.id=c.line_id
+        LEFT JOIN watchlists w ON w.line_id=l.id
+        WHERE c.id=? AND c.device_id=? AND c.action='add' AND c.status='applied' AND l.owner_id=?",
+        [$command,$device['id'],$device['owner_id']])->fetch();
+    if (!$row) { $db->exec('ROLLBACK'); reject('Abonament indisponibil.',404); }
+    $state = $row['cipher'] === null ? ['items'=>[], 'recent'=>[]] : unseal($row['cipher'], $key);
+    $revision = (int)$row['revision'];
+    foreach ($changes as $change) {
+        if (in_array($change['token'], $state['recent'], true)) continue;
+        $item = array_intersect_key($change['item'], array_flip(['kind','id','name','poster','year','rating','extension','cmd','episodes']));
+        $id = $item['kind'].'/'.$item['id'];
+        unset($state['items'][$id]);
+        if (!$change['remove']) $state['items'] = [$id=>$item] + $state['items'];
+        $state['recent'][] = $change['token'];
+        $revision++;
+    }
+    $items = array_values($state['items']);
+    if ($revision !== (int)$row['revision']) {
+        if (strlen(json_encode($items, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 480 * 1024) {
+            $db->exec('ROLLBACK'); reject('Lista Watchlist este prea mare.',413);
+        }
+        $state['recent'] = array_slice($state['recent'], -256);
+        query($db, 'INSERT INTO watchlists(line_id,revision,cipher) VALUES(?,?,?)
+            ON CONFLICT(line_id) DO UPDATE SET revision=excluded.revision,cipher=excluded.cipher',
+            [$row['id'],$revision,seal($state,$key)]);
+    }
+    $db->exec('COMMIT');
+    reply(['revision'=>$revision,'items'=>$items]);
+}
+
 function save_line(PortalDb $db, int $owner, array $sub, string $key): string {
     $fingerprint=hash_hmac('sha256',json_encode([$sub['type'],$sub['url']??null,$sub['portalUrl']??null,$sub['macAddress']??null],JSON_THROW_ON_ERROR),$key);
     $id=token(16);
@@ -167,6 +217,7 @@ try {
         }
         $account=account_current($db,(int)$device['owner_id']);
         if(!$account||$account['status']!=='active')reject('Contul nu este activ. Contactează administratorul.',403);
+        if ($route === 'device/watchlist') device_watchlist($db, $device, $body, $key);
         if ($route === 'device/poll') {
             $protocol = ($body['protocol'] ?? 1) === 2 ? 2 : 1;
             query($db, 'UPDATE devices SET last_seen=?,protocol=? WHERE id=?', [time(), $protocol, $device['id']]);
@@ -179,7 +230,14 @@ try {
                     : ['id' => $item['id'], 'action' => 'add', 'subscription' => unseal($item['cipher'], $key)];
             }
             $owner = query($db, 'SELECT username FROM users WHERE id=?', [$device['owner_id']])->fetchColumn();
-            reply(['paired' => true, 'owner' => $owner, 'commands' => $result]);
+            $response = ['paired' => true, 'owner' => $owner, 'commands' => $result];
+            if (($body['watchlists'] ?? false) === true) {
+                $response['watchlists'] = query($db, "SELECT c.id AS commandId,COALESCE(w.revision,0) AS revision
+                    FROM commands c JOIN lines l ON l.id=c.line_id LEFT JOIN watchlists w ON w.line_id=l.id
+                    WHERE c.device_id=? AND c.action='add' AND c.status='applied' AND l.owner_id=?",
+                    [$device['id'],$device['owner_id']])->fetchAll();
+            }
+            reply($response);
         }
         if ($route === 'device/ack') {
             $id = bounded($body['id'] ?? '', 64); $status = $body['status'] ?? '';

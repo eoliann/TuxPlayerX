@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-watchlist"
+description = "Enables the remote_watchlist command without any pre-configured scope."
+commands.allow = ["remote_watchlist"]
+
+[[permission]]
+identifier = "deny-remote-watchlist"
+description = "Denies the remote_watchlist command without any pre-configured scope."
+commands.deny = ["remote_watchlist"]
