@@ -22,6 +22,7 @@
     "allow-subtitle-logout",
     "allow-subtitle-search",
     "allow-subtitle-download",
+    "allow-source-download",
     "allow-subtitle-import",
     "core:default",
     "dialog:allow-open",

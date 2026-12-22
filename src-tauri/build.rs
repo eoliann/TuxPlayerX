@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "subtitle_logout",
     "subtitle_search",
     "subtitle_download",
+    "source_download",
     "subtitle_import",
     "app_info",
     "check_for_update",
