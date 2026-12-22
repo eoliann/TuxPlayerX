@@ -4,7 +4,15 @@ import ts from 'typescript';
 
 const source = await readFile(new URL('../src/core/subtitles.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.ESNext } });
-const { parseSrt, srtToVtt, decodeSrt, MAX_SUBTITLE_BYTES } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+const { subtitleDefaults, rankSubtitles, parseSrt, srtToVtt, decodeSrt, MAX_SUBTITLE_BYTES } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+assert.deepEqual(subtitleDefaults({query:'RO | Dune.Part.Two.2024.1080p.WEB-DL'}), {query:'Dune Part Two', year:'2024', season:undefined, episode:undefined});
+assert.equal(subtitleDefaults({query:'1917 (2019)'}).query, '1917');
+assert.equal(subtitleDefaults({query:'Show S02E03 Title', episode:4}).episode, 4);
+assert.equal(subtitleDefaults({query:'Show S02E03 Title'}).season, 2);
+assert.equal(subtitleDefaults({query:'Show 2x03'}).episode, 3);
+assert.equal(subtitleDefaults({query:'tt1234567'}).query, 'tt1234567');
+const results = [ {fileId:1, release:'Dune 1984', name:''}, {fileId:'subsro:1',release:'Dune 2021',name:''} ];
+assert.deepEqual(rankSubtitles([...results, results[0]],'Dune','2021'),[results[1],results[0]]);
 const sample = '\uFEFF1\r\n00:00:01,250 --> 00:00:03,500\r\n<b>Bună seara!</b>\r\nLinia a doua.\r\n\r\n2\r\n00:01:00,000 --> 00:01:02,000\r\nȘtiință și țară.';
 assert.deepEqual(parseSrt(sample), [
   { start: 1.25, end: 3.5, text: 'Bună seara!\nLinia a doua.' },

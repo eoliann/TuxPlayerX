@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { decodeSrt, MAX_SUBTITLE_BYTES, parseSrt, type SubtitleContext, type SubtitleFile, type SubtitleResult, type SubtitleStatus } from '../subtitles';
+import { subtitleDefaults, rankSubtitles, decodeSrt, MAX_SUBTITLE_BYTES, parseSrt, type SubtitleContext, type SubtitleFile, type SubtitleResult, type SubtitleStatus } from '../subtitles';
 
 interface Props {
   context: SubtitleContext;
@@ -14,9 +14,20 @@ export function VodSubtitles({ context, selected, onSelect, onClose }: Props) {
   const [key, setKey] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [query, setQuery] = useState(context.query);
-  const [season, setSeason] = useState(context.season?.toString() ?? '');
-  const [episode, setEpisode] = useState(context.episode?.toString() ?? '');
+  const defaults = subtitleDefaults(context);
+  const [query, setQuery] = useState(defaults.query);
+  const [year, setYear] = useState(defaults.year);
+  const [provider, setProvider] = useState('All');
+  const [keys, setKeys] = useState<Record<string,string>>({});
+  const [searchedContext, setSearchedContext] = useState(context);
+  const sources = [
+    { name: 'Subs.ro', enabled: status.subsro, url: 'https://subs.ro/api' },
+    { name: 'SubDL', enabled: status.subdl, url: 'https://subdl.com/api-doc' },
+  ];
+  const enabled = [...sources, {name:'OpenSubtitles', enabled:status.configured}]
+    .filter(s => s.enabled && (provider === 'All' || provider === s.name));
+  const [season, setSeason] = useState(defaults.season?.toString() ?? '');
+  const [episode, setEpisode] = useState(defaults.episode?.toString() ?? '');
   const [language, setLanguage] = useState('ro');
   const [results, setResults] = useState<SubtitleResult[]>([]);
   const [searched, setSearched] = useState(false);
@@ -35,7 +46,7 @@ export function VodSubtitles({ context, selected, onSelect, onClose }: Props) {
     api.subtitleStatus().then(value => {
       if (!alive.current) return;
       setStatus(value);
-      setShowConfig(!value.configured);
+      setShowConfig(!value.configured && !value.subdl && !value.subsro);
     }).catch(error => alive.current && setMessage(String(error)))
       .finally(() => alive.current && setBusy(false));
     return () => { alive.current = false; previous?.focus(); };
@@ -57,11 +68,29 @@ export function VodSubtitles({ context, selected, onSelect, onClose }: Props) {
     };
     setResults([]);
     setSearched(false);
-    const result = await api.subtitleSearch({ query, season: number(season), episode: number(episode) }, language);
+    setMore(false);
+    const params = { query: query.trim(), season: number(season), episode: number(episode) };
+    setSearchedContext(params);
+    const responses = await Promise.allSettled(enabled.map(async source => {
+      const result = await api.subtitleSearch(params, language, source.name, number(year));
+      if (!result.items.length && year && source.name !== 'Subs.ro' && !/^tt\d+$/i.test(params.query)) {
+        return api.subtitleSearch(params, language, source.name);
+      }
+      return result;
+    }));
     if (!alive.current) return;
-    setResults(result.items);
-    setMore(result.totalPages > 1);
-    setSearched(true);
+    const items: SubtitleResult[] = [];
+    const errors: string[] = [];
+    responses.forEach((response, i) => {
+      if (response.status === 'rejected') errors.push(enabled[i].name + ' · ' + String(response.reason));
+      else {
+        items.push(...response.value.items);
+        if (response.value.totalPages > 1) setMore(true);
+      }
+    });
+    setResults(rankSubtitles(items, query, year));
+    setMessage(errors.join(' · '));
+    setSearched(errors.length < responses.length);
   });
 
   const importFile = (file: File) => run(async () => {
@@ -84,7 +113,7 @@ export function VodSubtitles({ context, selected, onSelect, onClose }: Props) {
       }
     }} className="absolute inset-0 z-30 flex flex-col rounded-[2rem] bg-slate-950 p-5 text-white outline-none light:bg-white light:text-slate-950">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-lg font-black">Subtitles · OpenSubtitles</h3>
+        <h3 className="text-lg font-black">Subtitles · Movies & Series</h3>
         <div className="flex gap-2">
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => fileInput.current?.click()}>Load .srt</button>
           {selected && <button type="button" className="btn-secondary" disabled={busy} onClick={() => { onSelect(null, ''); onClose(); }}>Turn off external subtitle</button>}
@@ -103,7 +132,30 @@ export function VodSubtitles({ context, selected, onSelect, onClose }: Props) {
         </button>
         {showConfig && (
           <div className="space-y-3 rounded-xl border border-white/15 p-3 light:border-slate-200">
-            <p className="text-xs text-slate-400">An application API key is required for online search. Your key is saved locally. Account login is optional; the password is not saved.</p>
+            <p className="text-xs text-slate-400">Configure one or more sources. Each uses its own key, saved locally.</p>
+            {sources.map(source => {
+              const save = (value: string) => run(async () => {
+                await api.subtitleSaveKey(value, source.name);
+                const next = await api.subtitleStatus();
+                if (!alive.current) return;
+                setStatus(next);
+                setProvider('All');
+                setKeys(old => ({ ...old, [source.name]: '' }));
+                setResults([]);
+                setSearched(false);
+                setMore(false);
+                setMessage(source.name + (value ? ' key saved.' : ' key removed.'));
+              });
+              return <div key={source.name}>
+                <button type="button" className="text-sm text-cyan-400" onClick={() => api.openUrl(source.url).catch(error => setMessage(String(error)))}>Get a {source.name} API key ↗</button>
+                <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void save(keys[source.name].trim()); }}>
+                  <input aria-label={source.name + ' API key'} className={inputClass + ' min-w-32 flex-1'} type="password" autoComplete="off" placeholder={source.name + ' API key'} value={keys[source.name] || ''} onChange={e => setKeys({...keys, [source.name]:e.target.value})} required />
+                  <button disabled={busy || !keys[source.name]?.trim()} className="btn-secondary">Save {source.name}</button>
+                  {source.enabled && <button type="button" disabled={busy} className="btn-secondary" onClick={() => void save('')}>Remove {source.name}</button>}
+                </form>
+              </div>;
+            })}
+            <p className="text-xs">OpenSubtitles · Optional account login. Your password is not saved.</p>
             <button type="button" className="text-sm text-cyan-400" onClick={() => api.openUrl('https://www.opensubtitles.com/en/consumers').catch(error => setMessage(String(error)))}>Create an OpenSubtitles API key ↗</button>
             <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void run(async () => {
               await api.subtitleSaveKey(key);
@@ -116,7 +168,7 @@ export function VodSubtitles({ context, selected, onSelect, onClose }: Props) {
               <button type="submit" disabled={busy} className="btn-secondary self-end">Save key</button>
               {status.configured && <button type="button" disabled={busy} className="btn-secondary self-end" onClick={() => void run(async () => {
                 await api.subtitleSaveKey('');
-                if (alive.current) { setStatus({ configured: false, loggedIn: false }); setKey(''); setResults([]); setSearched(false); }
+                if (alive.current) { setStatus({ ...status, configured: false, loggedIn: false }); setProvider('All'); setMore(false); setKey(''); setResults([]); setSearched(false); }
               })}>Remove key</button>}
             </form>
             {!status.loggedIn ? (
@@ -137,25 +189,38 @@ export function VodSubtitles({ context, selected, onSelect, onClose }: Props) {
           </div>
         )}
         <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void search(); }}>
-          <label className="min-w-48 flex-1 text-xs">Movie / series title<input className={inputClass} value={query} onChange={e => setQuery(e.target.value)} required maxLength={256} /></label>
+          <label className="min-w-48 flex-1 text-xs">Title or IMDb ID<input className={inputClass} value={query} onChange={e => setQuery(e.target.value)} required maxLength={256} /></label>
+          <label className="w-40 text-xs">Source<select className={inputClass} value={provider} onChange={e => setProvider(e.target.value)}>
+            <option value="All">All configured</option>
+            <option disabled={!status.configured}>OpenSubtitles</option>
+            {sources.map(s => <option key={s.name} disabled={!s.enabled}>{s.name}</option>)}
+          </select></label>
+          <label className="w-24 text-xs">Year<input type="number" className={inputClass} min="1880" max="2099" placeholder="Any" value={year} onChange={e => setYear(e.target.value)} /></label>
           <label className="w-24 text-xs">Season<input className={inputClass} type="number" min="0" max="9999" value={season} onChange={e => setSeason(e.target.value)} placeholder="Any" /></label>
           <label className="w-24 text-xs">Episode<input className={inputClass} type="number" min="0" max="9999" value={episode} onChange={e => setEpisode(e.target.value)} placeholder="Any" /></label>
           <label className="w-36 text-xs">Language<select className={inputClass} value={language} onChange={e => setLanguage(e.target.value)}>
             <option value="ro">Română</option><option value="en">English</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="it">Italiano</option><option value="es">Español</option>
           </select></label>
-          <button type="submit" className="btn-secondary" disabled={busy || !status.configured}>Search</button>
+          <button type="submit" className="btn-secondary" disabled={busy || !enabled.length || !query.trim()}>Search</button>
         </form>
         <div role="status" aria-live="polite" className="text-sm text-cyan-300 light:text-cyan-700">{busy ? 'Working…' : message}</div>
         {searched && !results.length && <p className="text-sm text-slate-400">No subtitles found. Try the original title, adjust season/episode, or load an .srt file.</p>}
         {more && <p className="text-xs text-slate-400">Showing the first page. Refine the title or episode to narrow the results.</p>}
         <div className="space-y-2">
           {results.map(item => <button key={item.fileId} type="button" disabled={busy} className="block w-full rounded-xl border border-white/10 p-3 text-left hover:bg-white/5 disabled:opacity-50 light:border-slate-200 light:hover:bg-slate-100" onClick={() => void run(async () => {
+            if (typeof item.fileId === 'string') {
+              const content = decodeSrt(await api.sourceDownload(item.fileId, searchedContext.season, searchedContext.episode));
+              parseSrt(content);
+              const saved = await api.subtitleImport(content);
+              if (alive.current) { onSelect(saved, item.release || item.name); onClose(); }
+              return;
+            }
             const file = await api.subtitleDownload(item.fileId);
             parseSrt(file.content);
             if (alive.current) { onSelect(file, item.release || item.name); onClose(); }
           })}>
             <span className="block break-all text-sm font-bold">{item.release || item.name}</span>
-            <span className="block break-all text-xs text-slate-400">{item.name} · {item.language.toUpperCase()} · {item.downloads} downloads{item.hearingImpaired ? ' · Hearing impaired' : ''}</span>
+            <span className="block break-all text-xs text-slate-400">{typeof item.fileId === 'number' ? 'OpenSubtitles' : item.fileId.startsWith('subsro:') ? 'Subs.ro' : 'SubDL'} · {item.name} · {item.language.toUpperCase()}{item.downloads != null && ' · ' + item.downloads + ' downloads'}{item.hearingImpaired ? ' · Hearing impaired' : ''}</span>
           </button>)}
         </div>
       </div>

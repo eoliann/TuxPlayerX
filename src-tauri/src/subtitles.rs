@@ -16,7 +16,7 @@ pub struct SubtitleService {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Status { configured: bool, logged_in: bool }
+pub struct Status { configured: bool, logged_in: bool, subdl: bool, subsro: bool }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,11 +27,14 @@ fn key_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 fn read_key(app: &tauri::AppHandle) -> Result<String, String> {
-    let path = key_path(app)?;
+    read_stored(key_path(app)?)
+}
+
+fn read_stored(path: PathBuf) -> Result<String, String> {
     let stored = match std::fs::read_to_string(path) {
         Ok(value) => value,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(_) => return Err("Could not read the OpenSubtitles API key.".into()),
+        Err(_) => return Err("Could not read the subtitle API key.".into()),
     };
     Ok(crate::secret_store::unprotect(&stored))
 }
@@ -99,19 +102,25 @@ async fn request(auth: &(String, Option<String>, String), method: Method, path: 
 pub fn subtitle_status(app: tauri::AppHandle, service: State<SubtitleService>) -> Result<Status, String> {
     let key = read_key(&app)?;
     let session = service.session.lock().map_err(|_| "Subtitle session unavailable.")?;
-    Ok(Status { configured: !key.is_empty(), logged_in: session.as_ref().map(|s| s.0 == key).unwrap_or(false) })
+    Ok(Status { subsro: !read_stored(subsro_path(&app)?)?.is_empty(), subdl: !read_stored(subdl_path(&app)?)?.is_empty(), configured: !key.is_empty(), logged_in: session.as_ref().map(|s| s.0 == key).unwrap_or(false) })
 }
 
 #[tauri::command(async)]
-pub fn subtitle_save_key(app: tauri::AppHandle, service: State<SubtitleService>, key: String) -> Result<(), String> {
+pub fn subtitle_save_key(app: tauri::AppHandle, service: State<SubtitleService>, key: String, provider: Option<String>) -> Result<(), String> {
     let key = key.trim();
     if key.len() > 512 || !key.bytes().all(|b| b.is_ascii_graphic()) { return Err("Invalid API key.".into()); }
-    let path = key_path(&app)?;
+    let path = match provider.as_deref() {
+        Some("SubDL") => subdl_path(&app)?,
+        Some("Subs.ro") => subsro_path(&app)?,
+        None | Some("OpenSubtitles") => key_path(&app)?,
+        _ => return Err("Unknown subtitle provider.".into()),
+    };
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|_| "Could not create settings directory.")?;
     let protected = crate::secret_store::protect(key);
     if !crate::secret_store::is_protected(&protected) { return Err("Could not encrypt API key. It has not been saved.".into()); }
     std::fs::write(&path, protected).map_err(|_| "Could not save API key.")?;
     crate::secret_store::restrict_permissions(&path);
+    if matches!(provider.as_deref(), Some("SubDL" | "Subs.ro")) { return Ok(()); }
     *service.session.lock().map_err(|_| "Subtitle session unavailable.")? = None;
     Ok(())
 }
@@ -143,15 +152,39 @@ pub fn subtitle_logout(service: State<SubtitleService>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn subtitle_search(app: tauri::AppHandle, service: State<'_, SubtitleService>, query: String, language: String, season: Option<u32>, episode: Option<u32>) -> Result<Value, String> {
+pub async fn subtitle_search(app: tauri::AppHandle, service: State<'_, SubtitleService>, query: String, language: String, season: Option<u32>, episode: Option<u32>, year: Option<u32>, provider: Option<String>) -> Result<Value, String> {
     let query = query.trim().to_lowercase();
     if query.is_empty() || query.len() > 256 { return Err("Enter a title (up to 256 characters).".into()); }
     if language.len() < 2 || language.len() > 8 || !language.bytes().all(|c| c.is_ascii_lowercase() || c == b'-') { return Err("Invalid subtitle language.".into()); }
     let mut params = std::collections::BTreeMap::new();
-    params.insert("languages", language);
-    params.insert("query", query);
+    let is_subdl = provider.as_deref() == Some("SubDL");
+    let series = season.is_some() || episode.is_some();
+    let imdb = query.strip_prefix("tt").filter(|id| (7..=12).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()));
+    if provider.as_deref() == Some("Subs.ro") {
+        return subsro_search(&app, &query, imdb.is_some(), &language, series).await;
+    }
+    params.insert("languages", if is_subdl { language.to_uppercase() } else { language });
+    if let Some(id) = imdb {
+        if is_subdl { params.insert("imdb_id", query); }
+        else { params.insert(if series { "parent_imdb_id" } else { "imdb_id" }, id.to_string()); }
+    } else {
+        params.insert(if is_subdl { "film_name" } else { "query" }, query);
+        if let Some(y) = year { params.insert("year", y.to_string()); }
+    }
     if let Some(n) = season { params.insert("season_number", n.to_string()); }
     if let Some(n) = episode { params.insert("episode_number", n.to_string()); }
+    if is_subdl {
+        params.insert("type", if series { "tv" } else { "movie" }.into());
+        params.insert("unpack", "1".into());
+        let key = read_stored(subdl_path(&app)?)?;
+        if key.is_empty() { return Err("Configure a SubDL key first.".into()); }
+        params.insert("api_key", key);
+        let response = client(false)?.get("https://api.subdl.com/api/v1/subtitles").query(&params)
+            .send().await.map_err(|_| "Could not reach SubDL.")?;
+        if !response.status().is_success() { return Err(format!("SubDL HTTP {}. Check your key and quota.", response.status().as_u16())); }
+        let data: Value = serde_json::from_slice(&bounded(response).await?).map_err(|_| "Invalid SubDL response.")?;
+        return subdl_items(&data, season, episode);
+    }
     params.insert("order_by", "download_count".into());
     params.insert("order_direction", "desc".into());
     let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish();
@@ -165,7 +198,7 @@ pub async fn subtitle_search(app: tauri::AppHandle, service: State<'_, SubtitleS
                 for file in files {
                     if let Some(id) = file["file_id"].as_u64() {
                         items.push(json!({"fileId": id, "name": file["file_name"].as_str().unwrap_or("Subtitle"),
-                            "release": a["release"].as_str().unwrap_or(""), "language": a["language"].as_str().unwrap_or(""),
+                            "title": a["feature_details"]["title"].as_str().unwrap_or(""), "year": a["feature_details"]["year"].as_u64(), "release": a["release"].as_str().unwrap_or(""), "language": a["language"].as_str().unwrap_or(""),
                             "downloads": a["download_count"].as_u64().unwrap_or(0), "hearingImpaired": a["hearing_impaired"].as_bool().unwrap_or(false)}));
                     }
                 }
@@ -222,6 +255,10 @@ pub async fn subtitle_download(app: tauri::AppHandle, service: State<'_, Subtitl
     let content = String::from_utf8(bounded(response).await?).map_err(|_| "Subtitle is not UTF-8. Download an SRT file and import it manually.")?;
     store(&app, content)
 }
+
+#[path = "subtitle_sources.rs"]
+pub mod sources;
+use sources::{subdl_path, subdl_items, subsro_path, subsro_search};
 
 #[cfg(test)]
 mod tests {

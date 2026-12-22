@@ -1,15 +1,49 @@
 export interface SubtitleFile { id: string; content: string }
-export interface SubtitleStatus { configured: boolean; loggedIn: boolean }
+export interface SubtitleStatus { configured: boolean; loggedIn: boolean; subdl?: boolean; subsro?: boolean }
 export interface SubtitleResult {
-  fileId: number;
+  fileId: number | string;
+  title?: string;
+  year?: number;
   name: string;
   release: string;
   language: string;
-  downloads: number;
+  downloads?: number;
   hearingImpaired: boolean;
 }
 export interface SubtitleSearch { items: SubtitleResult[]; totalPages: number }
 export interface SubtitleContext { query: string; season?: number; episode?: number }
+export function subtitleDefaults(context: SubtitleContext) {
+  let query = context.query.trim().replace(/^(?:(?:RO|EN|UK|US|FHD|HD|4K)\s*[:|]\s*|\[(?:RO|EN|HD|FHD|4K)\]\s*)+/i, '');
+  const match = /\b(?:s(\d{1,3})[ ._-]*e(\d{1,4})|(\d{1,2})x(\d{1,3}))\b/i.exec(query);
+  if (match && match.index > 0) query = query.slice(0, match.index);
+  query = query.replace(/[ ._(-]+(?:2160p|1080[pi]|720p|480p|4k|uhd|fhd|blu-?ray|web[ .-]?(?:dl|rip)|hdtv|x26[45]|hevc)\b.*/i, '').trim();
+  const year = /[ ._([]+((?:18|19|20)\d{2})[)\]]?$/.exec(query);
+  if (year && year.index > 0) query = query.slice(0, year.index);
+  query = query.replace(/[._]+/g, ' ').replace(/[\s-]+$/, '').replace(/\s+/g, ' ');
+  return {
+    query: query || context.query,
+    year: year && year.index > 0 ? year[1] : '',
+    season: context.season ?? (match ? Number(match[1] || match[3]) : undefined),
+    episode: context.episode ?? (match ? Number(match[2] || match[4]) : undefined),
+  };
+}
+
+export function rankSubtitles(items: SubtitleResult[], query: string, year: string) {
+  const clean = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const title = clean(query);
+  const seen = new Set<number | string>();
+  return items.filter(item => {
+    if (seen.has(item.fileId)) return false;
+    seen.add(item.fileId);
+    return true;
+  }).map(item => {
+    const release = clean(item.release + ' ' + item.name);
+    const exact = clean(item.title || '') === title || release.startsWith(title + ' ');
+    const date = year && (String(item.year) === year || release.split(' ').includes(year));
+    return { item, score: (exact ? 4 : 0) + (date ? 2 : 0) };
+  }).sort((a,b) => b.score - a.score).map(row => row.item);
+}
+
 export interface SubtitleCue { start: number; end: number; text: string }
 export const MAX_SUBTITLE_BYTES = 4 * 1024 * 1024;
 

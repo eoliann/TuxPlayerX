@@ -7,7 +7,7 @@ import type { DownloadEntry } from '../src/core/downloads';
 
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 const checks: string[] = [];
-const state = { configured: false, loggedIn: false, failVlc: true, noResults: false, offline: false, noSubscriptions: false };
+const state = { subsro: false, subdl: false, configured: false, loggedIn: false, failVlc: true, noResults: false, offline: false, noSubscriptions: false };
 let downloads: DownloadEntry[] = [];
 const srt = '1\n00:00:00,050 --> 00:00:02,000\nBună seara! Știință și țară.';
 let videoUrl = '';
@@ -43,11 +43,17 @@ testWindow.__TAURI_INTERNALS__ = {
         const entry = downloads.find(e => e.id === args.id)!;
         entry.subtitleId = args.subtitleId as string | null; entry.subtitleLabel = args.label as string; entry.subtitleDelay = args.delay as number; return;
       }
-      case 'subtitle_status': return { configured: state.configured, loggedIn: state.loggedIn };
-      case 'subtitle_save_key': state.configured = Boolean(args.key); return;
+      case 'subtitle_status': return { subsro: state.subsro, subdl: state.subdl, configured: state.configured, loggedIn: state.loggedIn };
+      case 'subtitle_save_key':
+        if (args.provider === 'Subs.ro') { state.subsro = Boolean(args.key); return; }
+        if (args.provider === 'SubDL') { state.subdl = Boolean(args.key); return; }
+        state.configured = Boolean(args.key); return;
       case 'subtitle_login': state.loggedIn = true; return;
       case 'subtitle_logout': state.loggedIn = false; return;
-      case 'subtitle_search': return { items: state.noResults ? [] : [{ fileId: 123, name: 'movie.ro.srt', release: 'Test Movie BluRay', language: 'ro', downloads: 42, hearingImpaired: false }], totalPages: 1 };
+      case 'subtitle_search':
+        if (!state.noResults && args.provider === 'SubDL') throw new Error('test outage');
+        if (!state.noResults && args.provider === 'Subs.ro') return { items:[{fileId:'subsro:8', name:'Romanian', release:'Test Movie 2020', language:'ro'}],totalPages:1 };
+        return { items: state.noResults ? [] : [{ fileId: 123, name: 'movie.ro.srt', release: 'Test Movie BluRay', language: 'ro', downloads: 42, hearingImpaired: false }], totalPages: 1 };
       case 'subtitle_download': return { id: 'a'.repeat(64), content: srt };
       case 'subtitle_import': return { id: 'b'.repeat(64), content: args.content };
       case 'open_external_player': if (state.failVlc) throw new Error('VLC test failure'); return;
@@ -100,7 +106,14 @@ async function run() {
   const key = document.querySelector('input[placeholder="Paste your API key"]') as HTMLInputElement;
   value(key, 'test-key'); await wait(20); await click('Save key');
   assert(!button('Search')?.disabled, 'Key enables anonymous search');
+  for (const source of ['Subs.ro', 'SubDL']) {
+    value(document.querySelector('input[aria-label="' + source + ' API key"]') as HTMLInputElement, 'mock-key');
+    await wait(20);
+    await click('Save ' + source);
+  }
   await click('Search');
+  await until(() => document.body.textContent?.includes('test outage'), 'provider failure');
+  assert(document.body.textContent?.includes('Subs.ro · Romanian'), 'Subs.ro results survive SubDL failure');
   assert(calls.find(c => c.cmd === 'subtitle_search')?.args.language === 'ro', 'Romanian is the default search language');
   assert(calls.find(c => c.cmd === 'subtitle_search')?.args.query === 'Test Movie', 'Current movie title is prefilled');
   assert(!calls.some(c => c.cmd === 'subtitle_login'), 'Anonymous search does not log in');

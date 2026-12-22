@@ -879,6 +879,7 @@ pub fn run() {
             downloads::download_play,
             downloads::download_set_subtitle,
             subtitles::subtitle_status,
+            subtitles::sources::source_download,
             subtitles::subtitle_save_key,
             subtitles::subtitle_login,
             subtitles::subtitle_logout,
