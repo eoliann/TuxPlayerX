@@ -38,15 +38,44 @@ struct Delivery {
 struct WatchlistLink {
     command_id: String,
     revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress_revision: Option<u64>,
     #[serde(skip_deserializing)] subscription_id: i64,
 }
 
 // Resolve portal delivery IDs only within the current pairing. Device credentials never enter the webview.
-fn watchlist_subscription(app: &tauri::AppHandle, local: &Local, id: &str) -> Option<i64> {
+fn linked_subscription(app: &tauri::AppHandle, local: &Local, id: &str) -> Option<i64> {
     if !local.paired || !hex(id, 32) { return None; }
     let state = app.state::<AppState>();
     let db = state.db.lock().ok()?;
     db.remote_subscription(&command_key(local, id)).ok().flatten()?.id
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumePoint {
+    key: String,
+    time: f64,
+    duration: f64,
+    updated_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ProgressSnapshot {
+    revision: u64,
+    points: Vec<ResumePoint>,
+}
+
+#[tauri::command]
+pub async fn remote_progress(app: tauri::AppHandle, service: State<'_, RemoteService>,
+    command_id: String, subscription_id: i64, changes: Vec<ResumePoint>) -> Result<ProgressSnapshot, String> {
+    let _guard = service.gate.lock().await;
+    let local = load(&app)?.ok_or("Device disconnected.")?;
+    if linked_subscription(&app, &local, &command_id) != Some(subscription_id) {
+        return Err("Progress association changed.".into());
+    }
+    let body = serde_json::json!({"commandId": command_id, "changes": changes});
+    request(&local.portal_url, "device/progress", Some(&local.device_key), body).await
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,7 +89,7 @@ pub async fn remote_watchlist(app: tauri::AppHandle, service: State<'_, RemoteSe
     command_id: String, subscription_id: i64, changes: Vec<serde_json::Value>) -> Result<WatchlistSnapshot, String> {
     let _guard = service.gate.lock().await;
     let local = load(&app)?.ok_or("Device disconnected.")?;
-    if watchlist_subscription(&app, &local, &command_id) != Some(subscription_id) {
+    if linked_subscription(&app, &local, &command_id) != Some(subscription_id) {
         return Err("Watchlist association changed.".into());
     }
     let body = serde_json::json!({"commandId": command_id, "changes": changes});
@@ -204,7 +233,7 @@ pub async fn remote_pair_start(app: tauri::AppHandle, service: State<'_, RemoteS
 async fn sync(app: &tauri::AppHandle, service: &RemoteService) -> Result<usize, String> {
     let _guard = service.gate.lock().await;
     let Some(mut local) = load(app)? else { return Ok(0); };
-    let delivery: Delivery = request(&local.portal_url, "device/poll", Some(&local.device_key), serde_json::json!({"protocol":2,"watchlists":true})).await?;
+    let delivery: Delivery = request(&local.portal_url, "device/poll", Some(&local.device_key), serde_json::json!({"protocol":2,"watchlists":true,"progress":true})).await?;
     if delivery.commands.len() > 20 || (!delivery.paired && !delivery.commands.is_empty()) { return Err("Invalid device delivery.".into()); }
     if local.paired != delivery.paired || local.owner != delivery.owner {
         local.paired = delivery.paired; local.owner = delivery.owner; save(app, &local)?;
@@ -242,7 +271,7 @@ async fn sync(app: &tauri::AppHandle, service: &RemoteService) -> Result<usize, 
         if let Err(error) = result { receipt_error = Some(error); break; }
     }
     let links: Vec<_> = delivery.watchlists.into_iter().filter_map(|mut link| {
-        link.subscription_id = watchlist_subscription(app, &local, &link.command_id)?;
+        link.subscription_id = linked_subscription(app, &local, &link.command_id)?;
         Some(link)
     }).collect();
     let _ = app.emit("remote-watchlists", links);
@@ -285,6 +314,20 @@ pub fn start(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn progress_protocol_round_trips_episode_and_completion() {
+        let link: WatchlistLink = serde_json::from_value(serde_json::json!({
+            "commandId":"a".repeat(32), "revision":1, "progressRevision":7
+        })).unwrap();
+        assert_eq!(link.progress_revision, Some(7));
+        let payload = serde_json::json!({"revision":7,"points":[
+            {"key":"episode|123-4|4","time":71.5,"duration":2500.0,"updatedAt":1700000000000u64},
+            {"key":"movie|123|","time":0.0,"duration":6600.0,"updatedAt":1700000000001u64}
+        ]});
+        let snapshot: ProgressSnapshot = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(serde_json::to_value(snapshot).unwrap(), payload);
+    }
+
     #[test]
     fn watchlist_protocol_accepts_old_portals_and_uses_local_subscription_ids() {
         let mut poll = serde_json::json!({"paired": true, "owner": "test", "commands": []});

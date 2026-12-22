@@ -30,7 +30,7 @@ export function RemoteDeviceSettings({ onDataChanged, onStatus }: { onDataChange
   const expired = status?.expiresAt != null && status.expiresAt * 1000 <= clock;
   return <section className="space-y-3 rounded-3xl border border-white/10 p-4 light:border-slate-200" aria-label="Device Portal">
     <div className="flex items-center gap-2 font-black"><ShieldCheck size={19} className="text-cyan-400" /> Device Portal</div>
-    <p className="text-xs text-slate-400">Send M3U playlists or portal + MAC subscriptions to this device from your web account. Watchlists sync automatically across devices receiving the same saved line from this account. Local subscriptions stay on this device.</p>
+    <p className="text-xs text-slate-400">Send M3U playlists or portal + MAC subscriptions to this device from your web account. Watchlists and viewing progress sync automatically across devices receiving the same saved line from this account. Local subscriptions stay on this device.</p>
     {(error || status?.error) && <p role="alert" className="break-words text-sm text-amber-300">{error || status?.error}</p>}
     {!status?.deviceId ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); void run(async () => { const data = await api.remotePairStart(url, name); setStatus(data); }); }}>
       <label className="block text-xs">Portal address<input type="url" required value={url} onChange={event => setUrl(event.target.value)} className={`${field} mt-1`} /></label>
@@ -44,7 +44,7 @@ export function RemoteDeviceSettings({ onDataChanged, onStatus }: { onDataChange
         <button type="button" className="btn-secondary" disabled={busy || expired} onClick={() => void run(async () => { const count = await api.remoteSync(); setStatus(await api.remoteStatus()); if (count) onDataChanged?.(); onStatus(count ? `${count} subscription change(s) applied.` : 'Device Portal sync complete.'); })}><RefreshCw size={15} /> Sync now</button>
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => setConfirm(true)}><Unlink size={15} /> Disconnect</button>
       </div>
-      {confirm && <div className="space-y-2 rounded-xl border border-white/10 p-3"><p className="text-xs text-slate-400">Stop receiving configurations from this portal? Watchlist sync will stop. Saved subscriptions, watchlists and downloads remain on this device.</p><div className="flex flex-wrap gap-2"><button className="btn-secondary text-rose-300" disabled={busy} onClick={() => void run(async () => { await api.remoteDisconnect(); setStatus(await api.remoteStatus()); setConfirm(false); })}>Confirm disconnect</button><button className="btn-secondary" onClick={() => setConfirm(false)}>Keep association</button></div></div>}
+      {confirm && <div className="space-y-2 rounded-xl border border-white/10 p-3"><p className="text-xs text-slate-400">Stop receiving configurations from this portal? Watchlist and viewing progress sync will stop. Saved subscriptions, watchlists and downloads remain on this device.</p><div className="flex flex-wrap gap-2"><button className="btn-secondary text-rose-300" disabled={busy} onClick={() => void run(async () => { await api.remoteDisconnect(); setStatus(await api.remoteStatus()); setConfirm(false); })}>Confirm disconnect</button><button className="btn-secondary" onClick={() => setConfirm(false)}>Keep association</button></div></div>}
     </>}
   </section>;
 }

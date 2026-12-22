@@ -108,7 +108,7 @@ interface VideoSurfaceProps {
   /** Seconds to seek to once the media is loaded (used to resume movies). */
   initialTime?: number;
   /** Called about every 5 seconds during playback with the position and duration in seconds. */
-  onProgress?: (time: number, duration: number) => void;
+  onProgress?: (time: number, duration: number, flush: boolean) => void;
   onStatus?: (status: string) => void;
   /** Called when the WebView cannot decode the stream (e.g. HEVC); the parent may switch to a transcoded source. */
   onUnsupported?: () => void;
@@ -477,6 +477,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
     const video = videoRef.current;
     if (!video || !src) return;
     let lastReport = 0;
+    let lastFlushed = -1;
     const onLoaded = () => {
       if (initialTime && initialTime > 0 && Number.isFinite(video.duration) && initialTime < video.duration - 5) {
         video.currentTime = initialTime;
@@ -486,14 +487,26 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       const now = Date.now();
       if (now - lastReport < 5000 || !Number.isFinite(video.duration)) return;
       lastReport = now;
-      onProgressRef.current?.(video.currentTime, video.duration);
+      onProgressRef.current?.(video.currentTime, video.duration, false);
     };
+    const flush = () => {
+      if (!Number.isFinite(video.duration) || video.currentTime <= 0 || lastFlushed === video.currentTime) return;
+      lastFlushed = video.currentTime;
+      onProgressRef.current?.(video.currentTime, video.duration, true);
+    };
+    const onVisibility = () => { if (document.hidden) flush(); };
+    video.addEventListener('pause', flush);
+    video.addEventListener('ended', flush);
+    document.addEventListener('visibilitychange', onVisibility);
     video.addEventListener('loadedmetadata', onLoaded);
     video.addEventListener('timeupdate', onTimeUpdate);
     return () => {
       video.removeEventListener('loadedmetadata', onLoaded);
       video.removeEventListener('timeupdate', onTimeUpdate);
-      if (Number.isFinite(video.duration) && video.currentTime > 0) onProgressRef.current?.(video.currentTime, video.duration);
+      video.removeEventListener('pause', flush);
+      video.removeEventListener('ended', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flush();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src]);

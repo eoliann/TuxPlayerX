@@ -5,6 +5,7 @@ import { SeriesEpisode, SeriesInfo, Subscription, VodCategory, VodDetails, VodIt
 import { api } from '../../core/api';
 import { cn } from '../../core/utils';
 import { VideoSurface } from '../../core/components/VideoSurface';
+import { useVodProgress } from '../../core/useVodProgress';
 import { formatClock, loadProgress, saveProgress, type ProgressMap } from '../../core/vodProgress';
 import { VodSubtitles } from './VodSubtitles';
 import type { SubtitleContext, SubtitleFile } from '../../core/subtitles';
@@ -184,7 +185,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
       episodeNumber: episode.cmd ? episode.number : null,
     }, { query: selected?.name ?? '', season: series?.seasons[seasonIndex]?.number, episode: episode.number });
 
-  const progress = useMemo(loadProgress, [nowPlaying, selected]);
+  const progress = useVodProgress();
   const season = series?.seasons[seasonIndex];
 
   const startDownload = async (title: string, request: VodPlayRequest, context: SubtitleContext, subscriptionId = Number(subId), withSubtitle = false) => {
@@ -389,6 +390,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-bold">{episode.title}</span>
                               {episode.plot && <span className="block truncate text-xs text-slate-500">{episode.plot}</span>}
+                              {saved && <span className="block text-xs text-cyan-300 light:text-cyan-800">Resume from {formatClock(saved.time)}</span>}
                               {saved && <span className="mt-1 block h-1 overflow-hidden rounded bg-white/10"><span className="block h-full bg-cyan-400" style={{ width: `${(saved.time / saved.duration) * 100}%` }} /></span>}
                             </span>
                             {episode.duration && <span className="shrink-0 text-xs text-slate-500">{episode.duration}</span>}
@@ -452,7 +454,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                 title={nowPlaying.title}
                 autoRestart={false}
                 initialTime={loadProgress()[nowPlaying.key]?.time}
-                onProgress={(time, duration) => saveProgress(nowPlaying.key, time, duration)}
+                onProgress={(time, duration, flush) => saveProgress(nowPlaying.key, time, duration, flush)}
                 onStatus={onStatus}
               />
             </div>

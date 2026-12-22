@@ -1,5 +1,5 @@
 import { useWatchlist, Watchlist, WatchlistButton } from '../core/components/Watchlist';
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowLeft, Bookmark, Clapperboard, Download, Film, Play, RefreshCw, Search, Star, Tv } from 'lucide-react';
 import { SeriesEpisode, SeriesInfo, Subscription, VodCategory, VodDetails, VodItem, VodKind, VodPlayRequest } from '../core/types';
 import type { SubtitleContext } from '../core/subtitles';
@@ -7,7 +7,8 @@ import { type DownloadEntry } from '../core/downloads';
 import { DownloadLibrary } from '../core/components/DownloadLibrary';
 import { api } from '../core/api';
 import { cn } from '../core/utils';
-import { formatClock, loadProgress, progressKey } from '../core/vodProgress';
+import { useVodProgress } from '../core/useVodProgress';
+import { formatClock, progressKey } from '../core/vodProgress';
 import { useBackHandler } from './useBackHandler';
 import { safePadding } from './safeArea';
 import { MobileVodPlayer, type VodPlayback } from './MobileVodPlayer';
@@ -246,7 +247,6 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
           onPlay={play}
           onDownload={startDownload}
           downloading={Boolean(busy)}
-          playbackKey={playback?.key}
         />
       )}
 
@@ -298,7 +298,7 @@ function PosterGrid({ showKind, subscriptionId, items, resetKey, loading, onOpen
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastRow, rowCount, loading]);
 
-  const progress = useMemo(loadProgress, [items]);
+  const progress = useVodProgress();
   const visible = items.slice(firstRow * columns, lastRow * columns);
 
   return (
@@ -343,14 +343,13 @@ interface DetailsProps {
   list: ReturnType<typeof useWatchlist>;
   subscriptionId: number;
   item: VodItem;
-  playbackKey?: string;
   onClose: () => void;
   onPlay: (title: string, request: VodPlayRequest, context: SubtitleContext) => void;
   onDownload: (title: string, request: VodPlayRequest, context: SubtitleContext) => void;
   downloading: boolean;
 }
 
-function VodDetailsSheet({ list, subscriptionId, item, playbackKey, onClose, onPlay, onDownload, downloading }: DetailsProps) {
+function VodDetailsSheet({ list, subscriptionId, item, onClose, onPlay, onDownload, downloading }: DetailsProps) {
   const [details, setDetails] = useState<VodDetails | null>(null);
   const [series, setSeries] = useState<SeriesInfo | null>(null);
   const [seasonIndex, setSeasonIndex] = useState(0);
@@ -369,7 +368,7 @@ function VodDetailsSheet({ list, subscriptionId, item, playbackKey, onClose, onP
   }, [subscriptionId, item]);
 
   // Re-read resume points after the player closes.
-  const progress = useMemo(loadProgress, [playbackKey, item]);
+  const progress = useVodProgress();
   const movieSaved = progress[progressKey(subscriptionId, 'movie', item.id)];
   const season = series?.seasons[seasonIndex];
 
@@ -448,6 +447,7 @@ function VodDetailsSheet({ list, subscriptionId, item, playbackKey, onClose, onP
                       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cyan-400/15 text-xs font-black text-cyan-300 light:text-cyan-700">{episode.number || '•'}</span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-bold">{episode.title}</span>
+                        {saved && <span className="block text-xs text-cyan-300 light:text-cyan-800">Resume from {formatClock(saved.time)}</span>}
                         {saved && (
                           <span className="mt-1 block h-1 overflow-hidden rounded bg-white/10">
                             <span className="block h-full bg-cyan-400" style={{ width: `${(saved.time / saved.duration) * 100}%` }} />

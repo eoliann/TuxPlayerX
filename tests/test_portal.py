@@ -123,6 +123,41 @@ class PortalIntegration(unittest.TestCase):
         client, csrf = self.login(name)
         return name, email, client, csrf
 
+    def test_progress_sync_is_scoped_and_respects_offline_completion(self):
+        owner, csrf = self.login()
+        a, b, outsider = self.device(), self.device(), self.device()
+        self.pair(*self.login('other-user'), outsider)
+        sub = {'name': 'Progress', 'type': 'm3u', 'url': 'https://1.1.1.1/progress.m3u'}
+        line = self.call('line/save', {'subscription': sub}, owner, csrf)[1]['id']
+
+        def sync(device, *changes):
+            return self.call('device/progress', {'commandId': device['command'], 'changes': changes}, key=device['deviceKey'])
+
+        for device in (a, b):
+            self.pair(owner, csrf, device)
+            device['command'] = self.call('line/send', {'id': line, 'deviceId': device['deviceId']}, owner, csrf)[1]['id']
+            self.assertEqual(sync(device)[0], 404)
+            self.call('device/ack', {'id': device['command'], 'status': 'applied'}, key=device['deviceKey'])
+        outsider['command'] = a['command']
+        self.assertEqual(sync(outsider)[0], 404)
+        movie = {'key': 'movie|private-id|', 'time': 720.5, 'duration': 5400, 'updatedAt': 100}
+        episode = dict(movie, key='episode|private-id|3', time=120, updatedAt=101)
+        other = dict(episode, key='episode|private-id|4', updatedAt=102)
+        self.assertEqual(sync(a, movie, episode)[1]['revision'], 1)
+        self.assertEqual(sync(b)[1]['points'], [episode, movie])
+        poll = self.call('device/poll', {'protocol': 2, 'watchlists': True, 'progress': True}, key=b['deviceKey'])[1]
+        self.assertEqual(poll['watchlists'], [{'commandId': b['command'], 'revision': 0, 'progressRevision': 1}])
+        rewind = dict(movie, time=320, updatedAt=103)
+        finished = dict(episode, time=0, updatedAt=104)
+        self.assertEqual(sync(b, rewind, finished, other)[1]['revision'], 2)
+        self.assertEqual(sync(a, movie, episode)[1], {'revision': 2, 'points': [finished, rewind, other]})
+        for bad in [dict(movie, time=-1), dict(movie, key='1|movie|id|'), dict(movie, updatedAt=9999999999999)]:
+            self.assertEqual(sync(a, bad)[0], 400)
+        self.assertNotIn('private-id', self.db.execute('select cipher from viewing_progress where line_id=?', (line,)).fetchone()[0])
+        self.assertEqual(self.call('line/remove', {'id': line}, owner, csrf)[0], 200)
+        self.assertEqual(sync(a)[0], 404)
+        self.assertIsNone(self.db.execute('select * from viewing_progress where line_id=?', (line,)).fetchone())
+
     def test_watchlist_follows_the_delivered_line_and_merges_device_changes(self):
         owner, csrf = self.login()
         a, b, outsider = self.device(), self.device(), self.device()
@@ -453,7 +488,7 @@ $text="#EXTM3U\n#EXTINF:-1,Fixture\nhttps://media.invalid/not-opened.ts\n";$comp
         self.assertEqual(result.returncode, 0, 'Existing database migration must succeed')
         db = sqlite3.connect(db_path)
         self.addCleanup(db.close)
-        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 7)
+        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 8)
         self.assertEqual(db.execute('select username,password_hash,role,status from users').fetchone(), ('existing', 'fixture-hash', 'admin', 'active'))
         self.assertTrue((folder / 'portal-before-accounts.sqlite3').is_file())
         self.assertEqual(db.execute('select owner_id,protocol from devices').fetchone(), (1, 1))

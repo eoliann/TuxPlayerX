@@ -130,6 +130,51 @@ function device_watchlist(PortalDb $db, array $device, array $body, string $key)
     reply(['revision'=>$revision,'items'=>$items]);
 }
 
+// Keys contain only the provider's movie/episode identity. The authenticated delivery selects the line.
+function device_progress(PortalDb $db, array $device, array $body, string $key): never {
+    $command = bounded($body['commandId'] ?? '', 32);
+    $changes = $body['changes'] ?? [];
+    if (!is_array($changes) || !array_is_list($changes) || count($changes) > 40) reject('Progres invalid.');
+    $now = (int)floor(microtime(true) * 1000);
+    foreach ($changes as $point) {
+        if (!is_array($point) || !is_string($point['key'] ?? null) || strlen($point['key']) > 512
+            || !preg_match('/^(?:movie\|[^|\x00-\x1f]+\||episode\|[^|\x00-\x1f]+\|[0-9]*)$/D', $point['key'])
+            || !is_int($point['updatedAt'] ?? null) || $point['updatedAt'] < 1 || $point['updatedAt'] > $now + 300000
+            || !(is_int($point['duration'] ?? null) || is_float($point['duration'] ?? null))
+            || !(is_int($point['time'] ?? null) || is_float($point['time'] ?? null))
+            || !is_finite($point['duration']) || $point['duration'] <= 0 || !is_finite($point['time'])
+            || ($point['time'] != 0 && ($point['time'] < 30 || $point['time'] > $point['duration'] * 0.95))) {
+            reject('Poziție de vizionare invalidă.');
+        }
+    }
+
+    $db->exec('BEGIN IMMEDIATE');
+    $row = query($db, "SELECT l.id,p.revision,p.cipher FROM commands c JOIN lines l ON l.id=c.line_id
+        LEFT JOIN viewing_progress p ON p.line_id=l.id
+        WHERE c.id=? AND c.device_id=? AND c.action='add' AND c.status='applied' AND l.owner_id=?",
+        [$command,$device['id'],$device['owner_id']])->fetch();
+    if (!$row) { $db->exec('ROLLBACK'); reject('Abonament indisponibil.',404); }
+    $points = $row['cipher'] === null ? [] : unseal($row['cipher'], $key);
+    $revision = (int)$row['revision'];
+    $changed = false;
+    foreach ($changes as $point) {
+        $id = $point['key'];
+        // A finished title keeps a zero marker so an older offline device cannot restore it.
+        if (($points[$id]['updatedAt'] ?? 0) >= $point['updatedAt']) continue;
+        $points[$id] = ['key'=>$id, 'time'=>$point['time'], 'duration'=>$point['duration'], 'updatedAt'=>$point['updatedAt']];
+        $changed = true;
+    }
+    if ($changed) {
+        uasort($points, fn($a,$b) => $b['updatedAt'] <=> $a['updatedAt']);
+        $points = array_slice($points, 0, 200, true);
+        query($db, 'INSERT INTO viewing_progress(line_id,revision,cipher) VALUES(?,?,?)
+            ON CONFLICT(line_id) DO UPDATE SET revision=excluded.revision,cipher=excluded.cipher',
+            [$row['id'],++$revision,seal($points,$key)]);
+    }
+    $db->exec('COMMIT');
+    reply(['revision'=>$revision,'points'=>array_values($points)]);
+}
+
 function save_line(PortalDb $db, int $owner, array $sub, string $key): string {
     $fingerprint=hash_hmac('sha256',json_encode([$sub['type'],$sub['url']??null,$sub['portalUrl']??null,$sub['macAddress']??null],JSON_THROW_ON_ERROR),$key);
     $id=token(16);
@@ -217,6 +262,7 @@ try {
         }
         $account=account_current($db,(int)$device['owner_id']);
         if(!$account||$account['status']!=='active')reject('Contul nu este activ. Contactează administratorul.',403);
+        if ($route === 'device/progress') device_progress($db, $device, $body, $key);
         if ($route === 'device/watchlist') device_watchlist($db, $device, $body, $key);
         if ($route === 'device/poll') {
             $protocol = ($body['protocol'] ?? 1) === 2 ? 2 : 1;
@@ -232,8 +278,10 @@ try {
             $owner = query($db, 'SELECT username FROM users WHERE id=?', [$device['owner_id']])->fetchColumn();
             $response = ['paired' => true, 'owner' => $owner, 'commands' => $result];
             if (($body['watchlists'] ?? false) === true) {
-                $response['watchlists'] = query($db, "SELECT c.id AS commandId,COALESCE(w.revision,0) AS revision
+                $progress = ($body['progress'] ?? false) === true ? ',COALESCE(p.revision,0) AS progressRevision' : '';
+                $response['watchlists'] = query($db, "SELECT c.id AS commandId,COALESCE(w.revision,0) AS revision{$progress}
                     FROM commands c JOIN lines l ON l.id=c.line_id LEFT JOIN watchlists w ON w.line_id=l.id
+                    LEFT JOIN viewing_progress p ON p.line_id=l.id
                     WHERE c.device_id=? AND c.action='add' AND c.status='applied' AND l.owner_id=?",
                     [$device['id'],$device['owner_id']])->fetchAll();
             }

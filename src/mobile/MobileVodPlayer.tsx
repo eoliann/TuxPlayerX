@@ -162,8 +162,8 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
         fit={fit}
         autoRestart={false}
         initialTime={initialTime}
-        onProgress={(time, duration) => {
-          saveProgress(playback.key, time, duration);
+        onProgress={(time, duration, flush) => {
+          saveProgress(playback.key, time, duration, flush);
           setPosition({ time, duration });
         }}
         onStatus={(message) => {

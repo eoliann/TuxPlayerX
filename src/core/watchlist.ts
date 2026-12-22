@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { VodItem } from './types';
 
-export type WatchlistLink = { commandId: string; subscriptionId: number; revision: number };
+export type WatchlistLink = { commandId: string; subscriptionId: number; revision: number; progressRevision?: number };
 type Change = { token: string; kind: VodItem['kind']; id: string; remove: boolean };
 type Snapshot = { items: VodItem[]; revision: number };
 type LocalList = Snapshot & { pending: Change[] };

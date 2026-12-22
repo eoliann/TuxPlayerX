@@ -18,9 +18,17 @@ Pair each device to the same account and send the same saved line to each one. O
 
 The app merges existing local titles on first sync. It stores offline edits on the device and retries them during portal polling. Changes to different titles are combined. For the same title, the last change processed by the portal wins. With both apps open, allow a polling cycle (about 15 seconds) after delivery or an edit. **Settings → Device Portal → Sync now** starts an immediate check.
 
-The portal stores an encrypted list per saved line, including title IDs, display metadata, poster URLs and provider playback metadata such as MAC commands and episode numbers. Videos and viewing progress stay on the device. Disconnecting leaves the local list in place. Deleting the saved line from the portal deletes its server copy. Use a separate line for a different catalogue, as editing an existing line retains its list.
+The portal stores an encrypted list per saved line, including title IDs, display metadata, poster URLs and provider playback metadata such as MAC commands and episode numbers. Downloaded videos stay on the device. Disconnecting leaves the local list in place. Deleting the saved line from the portal deletes its server copy. Use a separate line for a different catalogue, as editing an existing line retains its list.
 
-Upgrade the portal API and migrations together (SQLite schema 7), then update the player on each device. Older portal versions continue to provide subscription delivery without watchlist sync.
+Upgrade the portal API and migrations together (SQLite schema 8), then update the player on each device. Older portal versions continue to provide subscription delivery without watchlist sync.
+
+## Resume on another device
+
+Use desktop 2.2.5 or Android 1.3.6 and a portal with schema 8. Pair both devices with the same account and send the same saved line to each. In the built-in player, pause a film or episode or close its player. Open the same title on your other device and choose **Resume from**. Each episode has its own position. The title does not need to be on your watchlist.
+
+The player saves the position locally every five seconds and requests an immediate sync on pause, exit from playback or when the app goes into the background. Allow a polling cycle (about 15 seconds) or use **Settings → Device Portal → Sync now**. An open video keeps playing without jumping when another device syncs.
+
+Positions start at 30 seconds. Passing 95% clears the resume point on paired devices. Offline changes retry on reconnect. The most recent timestamp wins, even after a rewind, so keep device clocks set automatically. The portal encrypts the 200 most recent positions or completion markers for each line. These include the provider ID, media type, episode number when applicable, playback time, duration and update time. Removing a line deletes its server copy. Manual subscriptions and external players do not sync progress.
 
 ## Verify and remove sent subscriptions
 
