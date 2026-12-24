@@ -31,6 +31,7 @@ struct Registration { device_id: String, device_key: String, pair_code: String, 
 #[derive(Deserialize)]
 struct Delivery {
     paired: bool, owner: Option<String>, commands: Vec<Command>,
+    watched: Option<WatchedLink>,
     #[serde(default)] watchlists: Vec<WatchlistLink>,
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -41,6 +42,19 @@ struct WatchlistLink {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress_revision: Option<u64>,
     #[serde(skip_deserializing)] subscription_id: i64,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct WatchedLink { scope: String, revision: u64 }
+
+#[tauri::command]
+pub async fn remote_watched(app: tauri::AppHandle, service: State<'_, RemoteService>,
+    scope: String, since: u64, changes: Vec<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let _guard = service.gate.lock().await;
+    let local = load(&app)?.ok_or("Device disconnected.")?;
+    if !local.paired || !hex(&scope, 32) { return Err("Invalid watched account.".into()); }
+    let body = serde_json::json!({"scope": scope, "since": since, "changes": changes});
+    request(&local.portal_url, "device/watched", Some(&local.device_key), body).await
 }
 
 // Resolve portal delivery IDs only within the current pairing. Device credentials never enter the webview.
@@ -233,7 +247,7 @@ pub async fn remote_pair_start(app: tauri::AppHandle, service: State<'_, RemoteS
 async fn sync(app: &tauri::AppHandle, service: &RemoteService) -> Result<usize, String> {
     let _guard = service.gate.lock().await;
     let Some(mut local) = load(app)? else { return Ok(0); };
-    let delivery: Delivery = request(&local.portal_url, "device/poll", Some(&local.device_key), serde_json::json!({"protocol":2,"watchlists":true,"progress":true})).await?;
+    let delivery: Delivery = request(&local.portal_url, "device/poll", Some(&local.device_key), serde_json::json!({"protocol":2,"watchlists":true,"progress":true,"watched":true})).await?;
     if delivery.commands.len() > 20 || (!delivery.paired && !delivery.commands.is_empty()) { return Err("Invalid device delivery.".into()); }
     if local.paired != delivery.paired || local.owner != delivery.owner {
         local.paired = delivery.paired; local.owner = delivery.owner; save(app, &local)?;
@@ -274,6 +288,7 @@ async fn sync(app: &tauri::AppHandle, service: &RemoteService) -> Result<usize, 
         link.subscription_id = linked_subscription(app, &local, &link.command_id)?;
         Some(link)
     }).collect();
+    let _ = app.emit("remote-watched", delivery.watched);
     let _ = app.emit("remote-watchlists", links);
     let mut runtime = service.runtime.lock().map_err(|_| "Device state unavailable.")?;
     runtime.last_sync = Some(chrono::Utc::now().timestamp()); runtime.error = receipt_error.clone();
@@ -297,6 +312,7 @@ pub async fn remote_disconnect(app: tauri::AppHandle, service: State<'_, RemoteS
     let path = path(&app)?;
     if path.exists() { std::fs::remove_file(path).map_err(|_| "Could not remove local device association.")?; }
     *service.runtime.lock().map_err(|_| "Device state unavailable.")? = Runtime::default();
+    let _ = app.emit("remote-watched", None::<WatchedLink>);
     let _ = app.emit("remote-watchlists", Vec::<WatchlistLink>::new());
     Ok(())
 }

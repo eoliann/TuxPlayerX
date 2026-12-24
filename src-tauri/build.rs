@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "remote_sync",
     "remote_watchlist",
     "remote_progress",
+    "remote_watched",
     "remote_disconnect",
     "download_list",
     "download_start",

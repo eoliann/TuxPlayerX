@@ -175,6 +175,42 @@ function device_progress(PortalDb $db, array $device, array $body, string $key):
     reply(['revision'=>$revision,'points'=>array_values($points)]);
 }
 
+function device_watched(PortalDb $db, array $device, array $body, string $key): never {
+    $owner = $device['owner_id'];
+    $since = $body['since'] ?? 0;
+    $changes = $body['changes'] ?? [];
+    if (!is_int($since) || $since < 0 || !is_array($changes) || !array_is_list($changes) || count($changes) > 40) reject('Istoric invalid.');
+    $now = (int)floor(microtime(true) * 1000);
+    foreach ($changes as $item) {
+        if (!is_array($item) || !is_bool($item['watched'] ?? null) || !is_int($item['updatedAt'] ?? null)
+            || $item['updatedAt'] < 1 || $item['updatedAt'] > $now + 300000
+            || !preg_match('/^(movie|episode:[0-9]+:[0-9]+):.+$/uD', bounded($item['key'] ?? '', 512))) reject('Marcaj invalid.');
+    }
+    $db->exec('BEGIN IMMEDIATE');
+    $scope = query($db,'SELECT scope FROM watched_accounts WHERE owner_id=?',[$owner])->fetchColumn();
+    if (!$scope || $scope !== ($body['scope'] ?? null)) { $db->exec('ROLLBACK'); reject('Cont schimbat.',409); }
+    $items = [];
+    foreach ($changes as $item) {
+        $hash = hash_hmac('sha256', $scope . $item['key'], $key);
+        $old = query($db,'SELECT cipher FROM watched_titles WHERE owner_id=? AND fingerprint=?',[$owner,$hash])->fetchColumn();
+        $previous = $old ? unseal($old, $key) : null;
+        if ($previous && $previous['updatedAt'] >= $item['updatedAt']) {
+            $items[] = $previous;
+            continue;
+        }
+        $record = ['key'=>$item['key'],'watched'=>$item['watched'],'updatedAt'=>$item['updatedAt']];
+        // A fresh sequence number makes concurrent updates visible to devices paging through history.
+        query($db,'INSERT OR REPLACE INTO watched_titles(owner_id,fingerprint,cipher) VALUES(?,?,?)',[$owner,$hash,seal($record,$key)]);
+    }
+    $rows = query($db,'SELECT seq,cipher FROM watched_titles WHERE owner_id=? AND seq>? ORDER BY seq LIMIT 101',[$owner,$since])->fetchAll();
+    $db->exec('COMMIT');
+    foreach (array_slice($rows,0,100) as $row) {
+        $items[] = unseal($row['cipher'], $key);
+        $since = $row['seq'];
+    }
+    reply(['revision'=>$since,'more'=>count($rows)>100,'items'=>$items]);
+}
+
 function save_line(PortalDb $db, int $owner, array $sub, string $key): string {
     $fingerprint=hash_hmac('sha256',json_encode([$sub['type'],$sub['url']??null,$sub['portalUrl']??null,$sub['macAddress']??null],JSON_THROW_ON_ERROR),$key);
     $id=token(16);
@@ -262,6 +298,7 @@ try {
         }
         $account=account_current($db,(int)$device['owner_id']);
         if(!$account||$account['status']!=='active')reject('Contul nu este activ. Contactează administratorul.',403);
+        if ($route === 'device/watched') device_watched($db, $device, $body, $key);
         if ($route === 'device/progress') device_progress($db, $device, $body, $key);
         if ($route === 'device/watchlist') device_watchlist($db, $device, $body, $key);
         if ($route === 'device/poll') {
@@ -277,6 +314,11 @@ try {
             }
             $owner = query($db, 'SELECT username FROM users WHERE id=?', [$device['owner_id']])->fetchColumn();
             $response = ['paired' => true, 'owner' => $owner, 'commands' => $result];
+            if (($body['watched'] ?? false) === true) {
+                $id = $device['owner_id'];
+                query($db,'INSERT OR IGNORE INTO watched_accounts(owner_id,scope) VALUES(?,?)',[$id,token(16)]);
+                $response['watched'] = query($db,'SELECT scope,COALESCE((SELECT MAX(seq) FROM watched_titles WHERE owner_id=?),0) AS revision FROM watched_accounts WHERE owner_id=?',[$id,$id])->fetch();
+            }
             if (($body['watchlists'] ?? false) === true) {
                 $progress = ($body['progress'] ?? false) === true ? ',COALESCE(p.revision,0) AS progressRevision' : '';
                 $response['watchlists'] = query($db, "SELECT c.id AS commandId,COALESCE(w.revision,0) AS revision{$progress}

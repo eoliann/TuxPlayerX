@@ -30,6 +30,14 @@ The player saves the position locally every five seconds and requests an immedia
 
 Positions start at 30 seconds. Passing 95% clears the resume point on paired devices. Offline changes retry on reconnect. The most recent timestamp wins, even after a rewind, so keep device clocks set automatically. The portal encrypts the 200 most recent positions or completion markers for each line. These include the provider ID, media type, episode number when applicable, playback time, duration and update time. Removing a line deletes its server copy. Manual subscriptions and external players do not sync progress.
 
+## Watched movies and episodes
+
+Playback past 95% marks a movie or an individual episode as watched. Use the movie details button or the circle next to an episode to change that status. Replaying a video remains possible. The series itself never gets a badge.
+
+All lists on the same paired account share these marks, including manually configured subscriptions and downloads. Matching uses the normalized title without release year or common quality tags, plus season and episode numbers for shows. Remakes with identical titles share a mark. Translated titles can differ. Marks are separate from subscription-specific resume positions.
+
+The portal stores encrypted records per account. Devices exchange changes during polling and retry offline edits. The latest timestamp wins, including manual removals. Unpaired history stays local and is not uploaded when pairing.
+
 ## Verify and remove sent subscriptions
 
 In the account-level **Verificare linii** section, add an M3U URL or authorized portal + MAC, then press **Verifică acum** on that individual line. Verification never starts automatically and there is no batch-check action. Checks run directly on the PHP server and work without any paired or online device. The selected result appears in place without reloading the page. The catalogue does not poll in the background or retry failed checks automatically. A request exceeding 25 seconds ends with a visible error and permits another manual attempt. The source is encrypted at rest until **Șterge linia din platformă** removes it; pending deliveries for that source are cancelled too.

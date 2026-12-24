@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-watched"
+description = "Enables the remote_watched command without any pre-configured scope."
+commands.allow = ["remote_watched"]
+
+[[permission]]
+identifier = "deny-remote-watched"
+description = "Denies the remote_watched command without any pre-configured scope."
+commands.deny = ["remote_watched"]

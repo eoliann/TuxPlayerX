@@ -1,3 +1,5 @@
+import { Watched } from '../../core/components/Watched';
+import { checkCompletion } from '../../core/watched';
 import { useWatchlist, Watchlist, WatchlistButton } from '../../core/components/Watchlist';
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Bookmark, Clapperboard, Download, ExternalLink, Film, Play, RefreshCw, Search, Star, Tv, X } from 'lucide-react';
@@ -349,6 +351,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <h2 className="text-2xl font-black">{selected.name}</h2>
                 <WatchlistButton list={list} item={selected} />
+                {selected.kind === 'movie' && <Watched toggle context={{ query: selected.name }} />}
                 <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-400">
                   {(details?.releaseDate || selected.year) && <span>{details?.releaseDate || selected.year}</span>}
                   {details?.duration && <span>{details.duration}</span>}
@@ -389,6 +392,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cyan-400/15 text-xs font-black text-cyan-300 light:text-cyan-700">{episode.number || '•'}</span>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-bold">{episode.title}</span>
+                              <Watched context={{ query: selected.name, season: season?.number, episode: episode.number }} />
                               {episode.plot && <span className="block truncate text-xs text-slate-500">{episode.plot}</span>}
                               {saved && <span className="block text-xs text-cyan-300 light:text-cyan-800">Resume from {formatClock(saved.time)}</span>}
                               {saved && <span className="mt-1 block h-1 overflow-hidden rounded bg-white/10"><span className="block h-full bg-cyan-400" style={{ width: `${(saved.time / saved.duration) * 100}%` }} /></span>}
@@ -396,6 +400,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                             {episode.duration && <span className="shrink-0 text-xs text-slate-500">{episode.duration}</span>}
                             <Play size={16} className="shrink-0 text-cyan-300" />
                           </button>
+                          <Watched compact toggle context={{ query: selected.name, season: season?.number, episode: episode.number }} />
                           <button type="button" className="btn-secondary shrink-0" title="Download episode for later" aria-label={`Download ${episode.title} for later`} disabled={Boolean(downloadBusy)} onClick={() => void startDownload(`${selected.name} · ${episode.title}`, { kind: 'episode', id: episode.id, extension: episode.extension, cmd: episode.cmd, episodeNumber: episode.cmd ? episode.number : null }, { query: selected.name, season: season?.number, episode: episode.number })}><Download size={15} /></button>
                           </div>
                         );
@@ -454,7 +459,10 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                 title={nowPlaying.title}
                 autoRestart={false}
                 initialTime={loadProgress()[nowPlaying.key]?.time}
-                onProgress={(time, duration, flush) => saveProgress(nowPlaying.key, time, duration, flush)}
+                onProgress={(time, duration, flush) => {
+                  saveProgress(nowPlaying.key, time, duration, flush);
+                  checkCompletion(nowPlaying.subtitleContext, time, duration);
+                }}
                 onStatus={onStatus}
               />
             </div>
@@ -527,6 +535,7 @@ function PosterGrid({ showKind, items, progress, subId, resetKey, footer, empty,
                   >
                     <div className="relative">
                       <Poster src={item.poster} name={item.name} className="h-[225px] w-full rounded-xl transition-transform group-hover:scale-[1.03]" />
+                      {item.kind === 'movie' && <span className="absolute left-1.5 bottom-3"><Watched context={{ query: item.name }} /></span>}
                       {showKind && <span className="absolute left-1.5 top-1.5 rounded-full bg-black/80 px-2 py-1 text-[10px] font-bold text-white">{item.kind === 'movie' ? 'Movie' : 'Series'}</span>}
                       {item.rating && (
                         <span className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">

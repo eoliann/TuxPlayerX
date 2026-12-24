@@ -123,6 +123,35 @@ class PortalIntegration(unittest.TestCase):
         client, csrf = self.login(name)
         return name, email, client, csrf
 
+    def test_account_watched_without_shared_lines(self):
+        owner, csrf = self.login()
+        a, b, outsider = self.device(), self.device(), self.device()
+        for d in (a, b):
+            self.pair(owner, csrf, d)
+        self.pair(*self.login('other-user'), outsider)
+        def poll(d):
+            return self.call('device/poll', {'watched': True}, key=d['deviceKey'])[1]['watched']
+        scope = poll(a)['scope']
+        self.assertEqual(poll(b)['scope'], scope)
+        self.assertNotEqual(poll(outsider)['scope'], scope)
+        def sync(d, changes=[], since=0):
+            return self.call('device/watched', dict(scope=scope, changes=changes, since=since), key=d['deviceKey'])
+        film = dict(key='movie:test', watched=True, updatedAt=10)
+        episode = dict(film, key='episode:1:2:test')
+        self.assertEqual(sync(a, [film, episode])[0], 200)
+        self.assertEqual(sync(b)[1]['items'], [film, episode])
+        self.assertEqual(sync(outsider, [film])[0], 409)
+        self.assertEqual(sync(b, [dict(film, key='series:test')])[0], 400)
+        rev = poll(b)['revision']
+        undo = dict(film, watched=False, updatedAt=20)
+        self.assertEqual(sync(b, [undo], rev)[1]['items'], [undo])
+        self.assertEqual(sync(a, [film], poll(a)['revision'])[1]['items'], [undo])
+        for page in range(3):
+            self.assertEqual(sync(a, [dict(film, key=f'movie:{page}-{i}') for i in range(35)])[0], 200)
+        batch = sync(b)[1]
+        self.assertTrue(batch['more'])
+        self.assertEqual(len(sync(b, [], batch['revision'])[1]['items']), 7)
+
     def test_progress_sync_is_scoped_and_respects_offline_completion(self):
         owner, csrf = self.login()
         a, b, outsider = self.device(), self.device(), self.device()
@@ -488,7 +517,7 @@ $text="#EXTM3U\n#EXTINF:-1,Fixture\nhttps://media.invalid/not-opened.ts\n";$comp
         self.assertEqual(result.returncode, 0, 'Existing database migration must succeed')
         db = sqlite3.connect(db_path)
         self.addCleanup(db.close)
-        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 8)
+        self.assertEqual(db.execute('pragma user_version').fetchone()[0], 9)
         self.assertEqual(db.execute('select username,password_hash,role,status from users').fetchone(), ('existing', 'fixture-hash', 'admin', 'active'))
         self.assertTrue((folder / 'portal-before-accounts.sqlite3').is_file())
         self.assertEqual(db.execute('select owner_id,protocol from devices').fetchone(), (1, 1))

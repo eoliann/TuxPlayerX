@@ -1,3 +1,4 @@
+import { Watched } from './Watched';
 import { useState } from 'react';
 import { Download, Play, Trash2, X } from 'lucide-react';
 import { formatBytes, type DownloadEntry } from '../downloads';
@@ -25,6 +26,7 @@ export function DownloadLibrary({ entries, error, busy, onPlay, onCancel, onDele
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <h3 className="break-words text-sm font-bold">{entry.title}</h3>
+              <Watched context={entry.context} />
               <p className="mt-1 text-xs text-slate-400">{entry.status === 'complete' ? 'Ready offline' : entry.status === 'downloading' ? (entry.totalBytes ? `Downloading ${progress!.toFixed(0)}%` : 'Connecting…') : entry.status === 'cancelling' ? 'Cancelling…' : entry.status === 'cancelled' ? 'Cancelled' : 'Download failed'} · {formatBytes(entry.bytes)}{entry.totalBytes ? ` / ${formatBytes(entry.totalBytes)}` : ''}</p>
               {entry.subtitleId && <p className="mt-1 truncate text-xs text-cyan-300" title={entry.subtitleLabel}>Saved subtitle: {entry.subtitleLabel || 'External subtitle'}</p>}
               {entry.error && <p className="mt-2 text-xs text-amber-300">{entry.error}</p>}

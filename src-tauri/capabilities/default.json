@@ -11,6 +11,7 @@
     "allow-remote-sync",
     "allow-remote-watchlist",
     "allow-remote-progress",
+    "allow-remote-watched",
     "allow-remote-disconnect",
     "allow-download-list",
     "allow-download-start",

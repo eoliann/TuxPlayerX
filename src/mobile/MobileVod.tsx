@@ -1,3 +1,4 @@
+import { Watched } from '../core/components/Watched';
 import { useWatchlist, Watchlist, WatchlistButton } from '../core/components/Watchlist';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowLeft, Bookmark, Clapperboard, Download, Film, Play, RefreshCw, Search, Star, Tv } from 'lucide-react';
@@ -321,6 +322,7 @@ function PosterGrid({ showKind, subscriptionId, items, resetKey, loading, onOpen
                 style={{ top: row * rowHeight, left: column * (cardWidth + CARD_GAP), width: cardWidth }}
               >
                 <Poster src={item.poster} name={item.name} className="w-full rounded-2xl" style={{ height: cardWidth * 1.5 }} />
+                {item.kind === 'movie' && <span className="absolute left-1.5 bottom-12"><Watched context={{ query: item.name }} /></span>}
                 {showKind && <span className="absolute left-1.5 top-1.5 rounded-full bg-black/80 px-2 py-1 text-[10px] font-bold text-white">{item.kind === 'movie' ? 'Movie' : 'Series'}</span>}
                 {saved && (
                   <span className="mt-1 block h-1 overflow-hidden rounded bg-white/10">
@@ -391,6 +393,7 @@ function VodDetailsSheet({ list, subscriptionId, item, onClose, onPlay, onDownlo
         <div className="min-w-0 flex-1">
           <h2 className="text-2xl font-black">{item.name}</h2>
           <WatchlistButton list={list} item={item} />
+          {item.kind === 'movie' && <Watched toggle context={{ query: item.name }} />}
           <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-400">
             {(details?.releaseDate || item.year) && <span>{details?.releaseDate || item.year}</span>}
             {details?.duration && <span>{details.duration}</span>}
@@ -442,11 +445,12 @@ function VodDetailsSheet({ list, subscriptionId, item, onClose, onPlay, onDownlo
                     <div key={episode.id} className="flex gap-2"><button
                       type="button"
                       onClick={() => playEpisode(episode)}
-                      className="flex w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-left light:border-slate-200 light:bg-white"
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-left light:border-slate-200 light:bg-white"
                     >
                       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cyan-400/15 text-xs font-black text-cyan-300 light:text-cyan-700">{episode.number || '•'}</span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-bold">{episode.title}</span>
+                        <Watched context={{ query: item.name, season: season?.number, episode: episode.number }} />
                         {saved && <span className="block text-xs text-cyan-300 light:text-cyan-800">Resume from {formatClock(saved.time)}</span>}
                         {saved && (
                           <span className="mt-1 block h-1 overflow-hidden rounded bg-white/10">
@@ -454,9 +458,9 @@ function VodDetailsSheet({ list, subscriptionId, item, onClose, onPlay, onDownlo
                           </span>
                         )}
                       </span>
-                      {episode.duration && <span className="shrink-0 text-xs text-slate-500">{episode.duration}</span>}
+                      {episode.duration && <span className="hidden shrink-0 text-xs text-slate-500 sm:block">{episode.duration}</span>}
                       <Play size={16} className="shrink-0 text-cyan-300" />
-                    </button><button className="btn-secondary shrink-0" disabled={downloading} aria-label={`Download ${episode.title} for later`} onClick={() => playEpisode(episode, true)}><Download size={18} /></button></div>
+                    </button><Watched compact toggle context={{ query: item.name, season: season?.number, episode: episode.number }} /><button className="btn-secondary shrink-0" disabled={downloading} aria-label={`Download ${episode.title} for later`} onClick={() => playEpisode(episode, true)}><Download size={18} /></button></div>
                   );
                 })}
                 {season?.episodes.length === 0 && <div className="text-sm text-slate-500">No episodes in this season.</div>}

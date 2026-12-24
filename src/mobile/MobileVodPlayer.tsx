@@ -1,3 +1,4 @@
+import { checkCompletion } from '../core/watched';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Captions, Download, Expand, FastForward, Maximize, Minimize, Pause, Play, Rewind, Shrink, X } from 'lucide-react';
 import { api } from '../core/api';
@@ -164,6 +165,7 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
         initialTime={initialTime}
         onProgress={(time, duration, flush) => {
           saveProgress(playback.key, time, duration, flush);
+          checkCompletion(playback.context, time, duration);
           setPosition({ time, duration });
         }}
         onStatus={(message) => {

@@ -873,6 +873,7 @@ pub fn run() {
             remote::remote_sync,
             remote::remote_watchlist,
             remote::remote_progress,
+            remote::remote_watched,
             remote::remote_disconnect,
             downloads::download_list,
             downloads::download_start,

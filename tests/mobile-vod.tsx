@@ -92,7 +92,13 @@ async function run() {
   const root = createRoot(document.getElementById('root')!);
   root.render(<React.StrictMode><MobileVod reloadToken={0} onStatus={message => { document.body.dataset.status = message; }} /></React.StrictMode>);
   const movie = await until(() => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('Test Movie')), 'movie');
-  movie.click(); await click('Download for later');
+  movie.click();
+  await click('Mark as watched');
+  assert(!!document.querySelector('[aria-label="Mark as unwatched"]'), 'Watched toggle is active');
+  document.querySelector<HTMLButtonElement>('[aria-label="Mark as unwatched"]')!.click();
+  await wait(100);
+  assert(!!document.querySelector('[aria-label="Mark as watched"]'), 'Watched toggle clears');
+  await click('Download for later');
   assert(downloads.length === 1 && !document.querySelector('video'), 'Download from mobile details without playback');
   await click('Play'); await click('Subtitles');
   await until(() => button('Load .srt') && !button('Load .srt')!.disabled, 'panel ready');

@@ -98,6 +98,11 @@ async function run() {
   root.render(view());
   await until(() => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('Test Movie')), 'movie');
   Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('Test Movie'))!.click();
+  await click('Mark as watched');
+  assert(!!document.querySelector('[aria-label="Mark as unwatched"]'), 'Watched toggle is active');
+  document.querySelector<HTMLButtonElement>('[aria-label="Mark as unwatched"]')!.click();
+  await wait(100);
+  assert(!!document.querySelector('[aria-label="Mark as watched"]'), 'Watched toggle clears');
   await click('Play');
   await click('Subtitles · Search / Load .srt');
   await until(() => button('Load .srt') && !button('Load .srt')!.disabled, 'panel ready');
