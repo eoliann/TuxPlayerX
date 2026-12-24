@@ -6,26 +6,26 @@
   },
   "counter_regressions": [],
   "currently_available_asset_counters": {
-    "android": 734,
-    "linux": 589,
-    "total": 2123,
-    "windows": 800
+    "android": 742,
+    "linux": 601,
+    "total": 2149,
+    "windows": 806
   },
   "definition": "Observed GitHub file-download counters for Windows/Linux/Android packages; not unique users or installs. Retired asset observations are retained. Historical downloads lost before collection cannot be reconstructed. Periods show observed increases after the initial baseline, in UTC.",
   "increases_since_baseline": {
-    "android": 161,
-    "linux": 137,
-    "windows": 112
+    "android": 169,
+    "linux": 149,
+    "windows": 118
   },
   "observed_package_downloads": {
-    "android": 734,
-    "linux": 589,
-    "total": 2123,
-    "windows": 800
+    "android": 742,
+    "linux": 601,
+    "total": 2149,
+    "windows": 806
   },
   "repository": "eoliann/TuxPlayerX",
   "retired_package_assets": 0,
   "schema_version": 2,
   "tracking_started_at": "2026-12-13T17:33:23Z",
-  "updated_at": "2026-12-24T18:55:09Z"
+  "updated_at": "2026-12-24T23:35:00Z"
 }
