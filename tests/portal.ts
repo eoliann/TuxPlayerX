@@ -91,6 +91,11 @@ async function run() {
   assert((calls.filter(item => item.route === 'queue').at(-1)!.body.subscription as { macAddress: string }).macAddress === '00:1A:79:00:00:01', 'Portal and provider MAC are submitted together');
   await until(()=>button('Verifică acum'),'catalogue receives sent lines');
   const savedRow=Array.from(document.querySelectorAll('.line-catalog article')).find(row=>row.textContent?.includes('My M3U'))!;
+  const actions = Array.from(savedRow.querySelectorAll<HTMLButtonElement>('.line-actions button'));
+  assert(actions.length === 4 && actions.every(b => b.querySelector('svg') && b.offsetHeight >= 36 &&
+    b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= savedRow.getBoundingClientRect().right + 1),
+    'All four action buttons fit the line and include icons');
+  assert(new Set(actions.map(b => getComputedStyle(b).backgroundColor)).size === 4, 'Actions have distinct button colors');
   Array.from(savedRow.querySelectorAll('button')).find(item=>item.textContent==='Editează')!.click();
   await until(()=>document.querySelector('[aria-label="Link M3U pentru verificare"]'),'owned source editor');
   value(document.querySelector('[aria-label="Link M3U pentru verificare"]')!,'https://example.test/changed.m3u');await wait(40);await click('Salvează modificările');
