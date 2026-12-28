@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "subtitle_download",
     "source_download",
     "subtitle_import",
+    "subtitle_cached",
     "app_info",
     "check_for_update",
     "current_platform",

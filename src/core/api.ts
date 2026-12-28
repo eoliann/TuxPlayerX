@@ -27,6 +27,7 @@ export const api = {
   sourceDownload: (path: string, season?: number, episode?: number) => invoke<ArrayBuffer>('source_download', { path, season: season ?? null, episode: episode ?? null }),
   subtitleDownload: (fileId: number) => invoke<SubtitleFile>('subtitle_download', { fileId }),
   subtitleImport: (content: string) => invoke<SubtitleFile>('subtitle_import', { content }),
+  subtitleCached: (id: string) => invoke<SubtitleFile>('subtitle_cached', { id }),
   appInfo: () => invoke<AppInfo>('app_info'),
   currentPlatform: () => invoke<string>('current_platform'),
   listSubscriptions: () => invoke<Subscription[]>('list_subscriptions'),

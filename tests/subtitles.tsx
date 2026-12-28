@@ -7,7 +7,7 @@ import type { DownloadEntry } from '../src/core/downloads';
 
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 const checks: string[] = [];
-const state = { subsro: false, subdl: false, configured: false, loggedIn: false, failVlc: true, noResults: false, offline: false, noSubscriptions: false, years: false };
+const state = { subsro: false, subdl: false, configured: false, loggedIn: false, failVlc: true, noResults: false, offline: false, noSubscriptions: false, years: false, cacheCleared: false };
 let downloads: DownloadEntry[] = [];
 const srt = '1\n00:00:00,050 --> 00:00:02,000\nBună seara! Știință și țară.';
 let videoUrl = '';
@@ -60,6 +60,7 @@ testWindow.__TAURI_INTERNALS__ = {
         return { items: state.noResults ? [] : [{ fileId: 123, name: 'movie.ro.srt', release: 'Test Movie BluRay', language: 'ro', downloads: 42, hearingImpaired: false }], totalPages: 1 };
       case 'subtitle_download': return { id: 'a'.repeat(64), content: srt };
       case 'subtitle_import': return { id: 'b'.repeat(64), content: args.content };
+      case 'subtitle_cached': if (state.cacheCleared) throw new Error('Subtitle cache missing.'); return { id: args.id, content: srt };
       case 'open_external_player': if (state.failVlc) throw new Error('VLC test failure'); return;
       default: throw new Error(`Unexpected command: ${cmd}`);
     }
@@ -134,12 +135,28 @@ async function run() {
   const delay = document.querySelector('[aria-label="Subtitle delay in seconds"]') as HTMLInputElement;
   value(delay, '1.5'); await wait(100);
   assert(Math.abs((await caption()).cues![0].startTime - 1.55) < 0.001, 'Positive subtitle delay shifts captions later');
+  const online = () => calls.filter(c => c.cmd === 'subtitle_search' || c.cmd === 'subtitle_download').length;
+  const onlineBefore = online();
+  const replay = async () => {
+    await click('Close');
+    (await until(() => Array.from(document.querySelectorAll('button')).find(b => /^(Play|Resume from .*)$/.test(b.textContent?.trim() || '')), 'replay')).click();
+    await until(() => document.querySelector('video'), 'player reopened');
+    await wait(150);
+  };
+  await replay();
+  assert(Math.abs((await caption()).cues![0].startTime - 1.55) < 0.001, 'Reopening a title restores its subtitle and delay');
+  assert(online() === onlineBefore, 'Restoring a subtitle does not use the subtitle services');
+  state.cacheCleared = true; await replay();
+  assert(!document.querySelector('track'), 'A cleared subtitle cache does not block playback');
+  state.cacheCleared = false; await replay(); await caption();
   await click('Open in VLC');
   assert(document.querySelector('video'), 'VLC launch failure preserves embedded playback');
   const external = calls.filter(c => c.cmd === 'open_external_player').at(-1)!;
   assert(external.args.subtitleId === 'a'.repeat(64) && external.args.subtitleDelay === 1.5, 'VLC receives selected subtitle ID and delay');
   await click('Off');
   assert(!document.querySelector('track'), 'Turning subtitles off removes the external track');
+  await replay();
+  assert(!document.querySelector('track'), 'A subtitle turned off stays off after reopening');
   await click('Subtitles · Search / Load .srt');
   await until(() => !button('Load .srt')?.disabled, 'panel');
   const input = document.querySelector('input[type="file"]') as HTMLInputElement;

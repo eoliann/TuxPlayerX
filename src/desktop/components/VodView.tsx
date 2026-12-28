@@ -15,6 +15,7 @@ import { VodSubtitles } from './VodSubtitles';
 import type { SubtitleContext, SubtitleFile } from '../../core/subtitles';
 import { downloadSourceKey, type DownloadEntry } from '../../core/downloads';
 import { DownloadLibrary } from './DownloadLibrary';
+import { recallSubtitle, rememberSubtitle } from '../../core/vodSubtitleMemory';
 
 interface VodViewProps {
   reloadToken: number;
@@ -169,12 +170,14 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
     if (!subId) return;
     try {
       const url = await api.resolveVodStream(Number(subId), request);
+      const key = downloadSourceKey(Number(subId), request);
+      const remembered = await recallSubtitle(key);
       onPlaybackStart();
-      setSubtitle(null);
-      setSubtitleLabel('');
-      setSubtitleDelay(0);
+      setSubtitle(remembered?.subtitle ?? null);
+      setSubtitleLabel(remembered?.label ?? '');
+      setSubtitleDelay(remembered?.delay ?? 0);
       setSubtitlesOpen(false);
-      setNowPlaying({ title, url, key: downloadSourceKey(Number(subId), request), subtitleContext, request, subscriptionId: Number(subId) });
+      setNowPlaying({ title, url, key, subtitleContext, request, subscriptionId: Number(subId) });
       onStatus(`Playing ${title}.`);
     } catch (err) {
       onStatus(`Could not start playback: ${String(err)}`);
@@ -211,13 +214,14 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
     setDownloadBusy(entry.id);
     try {
       const saved = await api.downloadPlay(entry.id);
+      const remembered = saved.subtitle ? null : await recallSubtitle(entry.sourceKey);
       onPlaybackStart();
-      setSubtitle(saved.subtitle);
-      setSubtitleLabel(saved.entry.subtitleLabel);
-      setSubtitleDelay(saved.entry.subtitleDelay);
+      setSubtitle(saved.subtitle ?? remembered?.subtitle ?? null);
+      setSubtitleLabel(remembered?.label ?? saved.entry.subtitleLabel);
+      setSubtitleDelay(remembered?.delay ?? saved.entry.subtitleDelay);
       setSubtitlesOpen(false);
       setNowPlaying({ title: entry.title, url: saved.stream.url, key: entry.sourceKey, subtitleContext: entry.context, downloadId: entry.id });
-      onStatus(saved.entry.subtitleId && !saved.subtitle ? 'Playing offline. Saved subtitle is missing; load an .srt file.' : `Playing offline: ${entry.title}`);
+      onStatus(saved.entry.subtitleId && !saved.subtitle && !remembered ? 'Playing offline. Saved subtitle is missing; load an .srt file.' : `Playing offline: ${entry.title}`);
     } catch (error) { setDownloadError(String(error)); }
     finally { setDownloadBusy(''); }
   };
@@ -450,9 +454,12 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                 <span className="max-w-64 truncate" title={subtitleLabel}>{subtitleLabel}</span>
                 <label>Delay (seconds; + = later) <input aria-label="Subtitle delay in seconds" type="number" min={-600} max={600} step={0.1} value={subtitleDelay} onChange={e => {
                   const value = Number(e.target.value);
-                  if (Number.isFinite(value)) setSubtitleDelay(Math.max(-600, Math.min(600, value)));
+                  if (!Number.isFinite(value)) return;
+                  const delay = Math.max(-600, Math.min(600, value));
+                  setSubtitleDelay(delay);
+                  rememberSubtitle(nowPlaying.key, subtitle, subtitleLabel, delay);
                 }} onBlur={() => void saveOfflineSubtitle(subtitle, subtitleLabel, subtitleDelay).catch(error => onStatus(String(error)))} className="w-20 rounded border border-white/20 bg-slate-900 p-1 light:bg-white" /></label>
-                <button type="button" className="btn-secondary" onClick={() => { setSubtitle(null); setSubtitleLabel(''); setSubtitleDelay(0); void saveOfflineSubtitle(null, '', 0).catch(error => onStatus(String(error))); }}>Off</button>
+                <button type="button" className="btn-secondary" onClick={() => { setSubtitle(null); setSubtitleLabel(''); setSubtitleDelay(0); rememberSubtitle(nowPlaying.key, null, '', 0); void saveOfflineSubtitle(null, '', 0).catch(error => onStatus(String(error))); }}>Off</button>
               </>}
             </div>
             <div className="min-h-0 flex-1">
@@ -474,6 +481,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
             <p className="mt-2 text-xs text-slate-500">If the video does not start, the format may not be supported by the built-in player; use Open in VLC.</p>
             {subtitlesOpen && <VodSubtitles key={nowPlaying.key} context={nowPlaying.subtitleContext} selected={subtitle} onSelect={(file, label) => {
               setSubtitle(file); setSubtitleLabel(label); setSubtitleDelay(0);
+              rememberSubtitle(nowPlaying.key, file, label, 0);
               void saveOfflineSubtitle(file, label, 0).catch(error => onStatus(String(error)));
               onStatus(file ? `Subtitle loaded: ${label}` : 'External subtitle turned off.');
             }} onClose={() => setSubtitlesOpen(false)} />}

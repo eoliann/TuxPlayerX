@@ -12,6 +12,7 @@ import { useVodProgress } from '../core/useVodProgress';
 import { useYearFilter } from '../core/useYearFilter';
 import { YearSelect } from '../core/components/YearSelect';
 import { formatClock, progressKey } from '../core/vodProgress';
+import { recallSubtitle } from '../core/vodSubtitleMemory';
 import { useBackHandler } from './useBackHandler';
 import { safePadding } from './safeArea';
 import { MobileVodPlayer, type VodPlayback } from './MobileVodPlayer';
@@ -129,12 +130,15 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
     try {
       const url = await api.resolveVodStream(subscriptionId, request);
       const direct = await api.prepareDirectStream(url);
+      const key = progressKey(subscriptionId, request.kind, request.id, request.episodeNumber);
+      const remembered = await recallSubtitle(key);
       setPlayback({
         title,
         context, request, subscriptionId,
         url: direct.url,
         format: direct.format,
-        key: progressKey(subscriptionId, request.kind, request.id, request.episodeNumber),
+        key,
+        subtitle: remembered?.subtitle, subtitleLabel: remembered?.label, subtitleDelay: remembered?.delay,
       });
     } catch (err) {
       onStatus(`Could not start playback: ${String(err)}`);
@@ -161,7 +165,8 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
     setBusy(entry.id);
     try {
       const saved = await api.downloadPlay(entry.id);
-      setPlayback({ title: entry.title, key: entry.sourceKey, context: entry.context, url: saved.stream.url, format: saved.stream.format, downloadId: entry.id, subtitle: saved.subtitle, subtitleLabel: saved.entry.subtitleLabel, subtitleDelay: saved.entry.subtitleDelay });
+      const remembered = saved.subtitle ? null : await recallSubtitle(entry.sourceKey);
+      setPlayback({ title: entry.title, key: entry.sourceKey, context: entry.context, url: saved.stream.url, format: saved.stream.format, downloadId: entry.id, subtitle: saved.subtitle ?? remembered?.subtitle, subtitleLabel: remembered?.label ?? saved.entry.subtitleLabel, subtitleDelay: remembered?.delay ?? saved.entry.subtitleDelay });
     } catch (error) { setDownloadError(String(error)); }
     finally { setBusy(''); }
   };
