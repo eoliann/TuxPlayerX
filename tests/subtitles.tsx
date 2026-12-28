@@ -7,7 +7,7 @@ import type { DownloadEntry } from '../src/core/downloads';
 
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 const checks: string[] = [];
-const state = { subsro: false, subdl: false, configured: false, loggedIn: false, failVlc: true, noResults: false, offline: false, noSubscriptions: false };
+const state = { subsro: false, subdl: false, configured: false, loggedIn: false, failVlc: true, noResults: false, offline: false, noSubscriptions: false, years: false };
 let downloads: DownloadEntry[] = [];
 const srt = '1\n00:00:00,050 --> 00:00:02,000\nBună seara! Știință și țară.';
 let videoUrl = '';
@@ -23,6 +23,10 @@ testWindow.__TAURI_INTERNALS__ = {
         if (args.search === 'absent') return { items: [], hasMore: false };
         if (args.search === 'empty batch') return args.page === 11 ? { items: [{ id: 'batch', name: 'empty batch found later', kind: 'movie' }], hasMore: false } : { items: [], hasMore: true, nextPage: 11 };
         if (args.search === 'slow') { await new Promise(resolve => setTimeout(resolve, 1200)); return { items: [{ id: 'stale', name: 'Stale slow result', kind: 'movie' }], hasMore: false }; }
+        if (state.years) {
+          const page = Number(args.page);
+          return { items: [{ id: `y${page}`, name: page === 7 ? 'Rare old film (1968)' : `Recent film ${page}`, kind: 'movie', year: page === 7 ? null : '2024' }], hasMore: page < 40, nextPage: page < 40 ? page + 1 : null };
+        }
         return { items: [{ id: '1', name: 'Test Movie', kind: 'movie', year: '2026' }], hasMore: false };
       }
       case 'vod_details': return {};
@@ -232,6 +236,30 @@ async function run() {
   await until(() => document.body.textContent?.includes('No titles match your search'), 'new search');
   await wait(1300);
   assert(!document.body.textContent?.includes('Stale slow result'), 'Late responses from an older search do not overwrite the current results');
+  // Year filter: a complete list first, then a paginated portal catalogue.
+  const yearSelect = document.querySelector<HTMLSelectElement>('[aria-label="Filter by year"]')!;
+  const pickYear = async (text: string) => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(yearSelect, text);
+    yearSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(120);
+  };
+  value(titleSearch, ''); await until(() => document.body.textContent?.includes('Test Movie'), 'catalogue for years');
+  const offered = Array.from(yearSelect.options).map(o => o.value).join();
+  assert(offered === ',2020s,2026', 'Complete lists offer only the periods they contain');
+  await pickYear('2020s');
+  assert(document.body.textContent?.includes('Test Movie'), 'Decade keeps its titles');
+  state.years = true;
+  const pagesRead = () => calls.filter(c => c.cmd === 'vod_items' && c.args.search === 'years').map(c => Number(c.args.page));
+  await pickYear('');
+  value(titleSearch, 'years');
+  await until(() => document.body.textContent?.includes('Recent film 1'), 'portal page');
+  await pickYear('1968');
+  await until(() => document.body.textContent?.includes('Rare old film (1968)'), 'year on a later portal page');
+  await wait(600);
+  assert(!document.body.textContent?.includes('Recent film'), 'Year filter hides other years');
+  assert(Math.max(...pagesRead()) === 11, 'Year filter reads at most ten further portal pages by itself');
+  await click('Load more'); await wait(600);
+  assert(Math.max(...pagesRead()) === 21 && new Set(pagesRead()).size === 21, 'Load more reads one more bounded batch without skipping pages');
   testWindow.subtitleTest = { ok: true, checks };
 }
 run().catch(error => { testWindow.subtitleTest = { ok: false, error: String(error), checks }; console.error(error); });

@@ -8,6 +8,8 @@ import { api } from '../../core/api';
 import { cn } from '../../core/utils';
 import { VideoSurface } from '../../core/components/VideoSurface';
 import { useVodProgress } from '../../core/useVodProgress';
+import { useYearFilter } from '../../core/useYearFilter';
+import { YearSelect } from '../../core/components/YearSelect';
 import { formatClock, loadProgress, saveProgress, type ProgressMap } from '../../core/vodProgress';
 import { VodSubtitles } from './VodSubtitles';
 import type { SubtitleContext, SubtitleFile } from '../../core/subtitles';
@@ -141,7 +143,9 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categoryId, categories, deferredSearch]);
 
-  const filteredItems = items;
+  const listKey = `${subId}|${kind}|${categoryId}|${deferredSearch}`;
+  const yearFilter = useYearFilter({ items, hasMore, paused: loading || Boolean(error), listKey, loadNext: () => { void loadItems(page + 1); } });
+  const { filtered: filteredItems, year } = yearFilter;
 
   const filteredCategories = useMemo(() => {
     const q = categoryFilter.trim().toLowerCase();
@@ -307,6 +311,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
               className="w-full rounded-xl border border-white/10 bg-slate-900 py-2.5 pl-10 pr-3 text-sm outline-none light:border-slate-200 light:bg-white"
             />
           </div>
+          <YearSelect filter={yearFilter} className="w-40 shrink-0 rounded-xl border border-white/10 bg-slate-900 px-3 py-2.5 text-sm outline-none light:border-slate-200 light:bg-white" />
           <button type="submit" className="btn-secondary" disabled={!subId || loading}>Search</button>
           {search && <button type="button" className="btn-secondary" onClick={() => setSearch('')}>Clear</button>}
           <span className="shrink-0 text-xs text-slate-500">{filteredItems.length} titles</span>
@@ -327,14 +332,14 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
             items={filteredItems}
             progress={progress}
             subId={subId}
-            resetKey={`${subId}|${kind}|${categoryId}|${deferredSearch}`}
+            resetKey={`${listKey}|${year}`}
             onOpen={openItem}
             footer={hasMore ? (
-              <button onClick={() => loadItems(page + 1)} disabled={loading} className="btn-secondary mx-auto my-4">
+              <button onClick={yearFilter.loadMore} disabled={loading} className="btn-secondary mx-auto my-4">
                 {loading ? 'Loading...' : 'Load more'}
               </button>
             ) : null}
-            empty={loading ? 'Searching titles...' : deferredSearch ? (hasMore ? 'No matching titles in this batch. Load more to continue searching.' : 'No titles match your search.') : 'No titles in this category.'}
+            empty={loading ? 'Searching titles...' : year && items.length > 0 ? (hasMore ? 'No titles from this period in this batch. Load more to continue searching.' : 'No titles from this period.') : deferredSearch ? (hasMore ? 'No matching titles in this batch. Load more to continue searching.' : 'No titles match your search.') : 'No titles in this category.'}
           />
         )}
         </>}

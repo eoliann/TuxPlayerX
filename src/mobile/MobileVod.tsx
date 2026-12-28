@@ -9,6 +9,8 @@ import { DownloadLibrary } from '../core/components/DownloadLibrary';
 import { api } from '../core/api';
 import { cn } from '../core/utils';
 import { useVodProgress } from '../core/useVodProgress';
+import { useYearFilter } from '../core/useYearFilter';
+import { YearSelect } from '../core/components/YearSelect';
 import { formatClock, progressKey } from '../core/vodProgress';
 import { useBackHandler } from './useBackHandler';
 import { safePadding } from './safeArea';
@@ -87,6 +89,7 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
     setCategories([]);
     setCategoryId(ALL_CATEGORIES);
     setItems([]);
+    setHasMore(false);
     setError('');
     api.vodCategories(subscriptionId, kind)
       .then((list) => active && setCategories(list))
@@ -116,6 +119,10 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
     if (subscriptionId != null && categories.length > 0) loadItems(1).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categoryId, categories, query]);
+
+  const listKey = `${subscriptionId}|${kind}|${categoryId}|${query}`;
+  const yearFilter = useYearFilter({ items, hasMore, paused: loading || Boolean(error), listKey, loadNext: () => { void loadItems(nextPage); } });
+  const { filtered, year } = yearFilter;
 
   const play = async (title: string, request: VodPlayRequest, context: SubtitleContext) => {
     if (subscriptionId == null) return;
@@ -209,6 +216,7 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
             <input value={search} onChange={(e) => setSearch(e.target.value)} className="field" style={{ paddingLeft: '2.25rem' }} placeholder={kind === 'movie' ? 'Search movies' : 'Search series'} />
           </div>
         </div>}
+        {!list.visible && <YearSelect filter={yearFilter} className="field" />}
       </div>
 
       {list.visible ? (
@@ -226,17 +234,19 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
       ) : (
         <PosterGrid
           subscriptionId={subscriptionId ?? 0}
-          items={items}
-          resetKey={`${subscriptionId}|${kind}|${categoryId}|${query}`}
+          items={filtered}
+          resetKey={`${listKey}|${year}`}
+          empty={year && items.length > 0 ? (hasMore ? 'No titles from this period yet. Load more to continue searching.' : 'No titles from this period.') : undefined}
           loading={loading}
           onOpen={setSelected}
           onNearEnd={() => {
-            if (hasMore && !loading) loadItems(nextPage).catch(() => undefined);
+            // With a year selected, the filter reads further pages itself, in bounded batches.
+            if (hasMore && !loading && !year) loadItems(nextPage).catch(() => undefined);
           }}
         />
       )}
 
-      {!list.visible && hasMore && <button className="btn-secondary m-3" disabled={loading} onClick={() => void loadItems(nextPage)}>Load more titles</button>}
+      {!list.visible && hasMore && <button className="btn-secondary m-3" disabled={loading} onClick={yearFilter.loadMore}>Load more titles</button>}
       </>}
 
       {selected && subscriptionId != null && (
@@ -261,13 +271,14 @@ interface PosterGridProps {
   items: VodItem[];
   resetKey: string;
   loading: boolean;
+  empty?: string;
   showKind?: boolean;
   onOpen: (item: VodItem) => void;
   onNearEnd: () => void;
 }
 
 /** Poster grid that only renders the rows on screen (providers can list tens of thousands of titles). */
-function PosterGrid({ showKind, subscriptionId, items, resetKey, loading, onOpen, onNearEnd }: PosterGridProps) {
+function PosterGrid({ showKind, subscriptionId, items, resetKey, loading, empty = 'No titles in this category.', onOpen, onNearEnd }: PosterGridProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 360, height: 600 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -305,7 +316,7 @@ function PosterGrid({ showKind, subscriptionId, items, resetKey, loading, onOpen
   return (
     <div ref={ref} data-nav-group onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto px-2 pt-2">
       {items.length === 0 ? (
-        <div className="p-8 text-center text-sm text-slate-400">{loading ? 'Loading...' : 'No titles in this category.'}</div>
+        <div className="p-8 text-center text-sm text-slate-400">{loading ? 'Loading...' : empty}</div>
       ) : (
         <div className="relative" style={{ height: rowCount * rowHeight }}>
           {visible.map((item, index) => {
