@@ -124,7 +124,7 @@ It is built with **React**, **TypeScript**, **Tailwind CSS**, **Tauri v2** and a
 - Offline downloads on desktop and Android for complete VOD files: progress, cancellation, a local library, saved subtitles and offline playback with resume. [Downloads guide](docs/downloads.md).
 - Optional Device Portal: pair Windows, Linux or Android/TV with your web account and send M3U or portal/MAC subscriptions remotely. The self-hosted PHP/SQLite portal provides secure login, delivery status and device revocation. Local playback and offline files work independently. [Setup guide](docs/device-portal.md).
 - Desktop title search across the selected subscription's movie/series catalogue, with provider search and paginated results for MAC portals.
-- Movies & Series year filter on desktop and Android: pick a decade or a single year. The year comes from the provider or, when missing, from the title; titles without either are listed under "Unknown year".
+- Movies & Series year filter on desktop and Android: pick a release year. The year comes from the provider or, when missing, from the title; titles without either are listed under "Unknown year".
 - Volume and mute remembered between sessions
 - Subscription expiry warning (7 days before) with automatic info refresh
 - Several EPG sources (one per line), including compressed `.xml.gz` guides

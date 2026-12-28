@@ -18,12 +18,11 @@ assert.equal(year('Blade Runner 2049'), null, 'future years are part of the titl
 assert.equal(year('2001: A Space Odyssey'), null);
 assert.equal(year('Film 1080p'), null);
 
-assert(matchesYear(null, '') && matchesYear(1994, '') && matchesYear(1994, '1994') && matchesYear(1990, '1990s') && matchesYear(1999, '1990s'));
-assert(!matchesYear(2000, '1990s') && !matchesYear(null, '1990s') && !matchesYear(1994, 'unknown') && matchesYear(null, 'unknown'));
+assert(matchesYear(null, '') && matchesYear(1994, '') && matchesYear(1994, '1994'));
+assert(!matchesYear(2000, '1994') && !matchesYear(null, '1994') && !matchesYear(1994, 'unknown') && matchesYear(null, 'unknown'));
 
 const full = yearOptions([1994, 1999, 1999, 2024, null], false, 2026);
 assert.deepEqual(full.years.map(o => o.label), ['2024 (1)', '1999 (2)', '1994 (1)']);
-assert.deepEqual(full.decades, [{ value: '2020s', label: '2020s (1)' }, { value: '1990s', label: '1990s (3)' }]);
 assert.equal(full.unknown, 'Unknown year (1)');
 assert.equal(yearOptions([2024], false, 2026).unknown, '');
 const partial = yearOptions([1932], true, 2026);

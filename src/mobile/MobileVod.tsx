@@ -236,7 +236,7 @@ export function MobileVod({ reloadToken, onStatus }: Props) {
           subscriptionId={subscriptionId ?? 0}
           items={filtered}
           resetKey={`${listKey}|${year}`}
-          empty={year && items.length > 0 ? (hasMore ? 'No titles from this period yet. Load more to continue searching.' : 'No titles from this period.') : undefined}
+          empty={year && items.length > 0 ? (hasMore ? 'No titles from this year yet. Load more to continue searching.' : 'No titles from this year.') : undefined}
           loading={loading}
           onOpen={setSelected}
           onNearEnd={() => {

@@ -339,7 +339,7 @@ export function VodView({ reloadToken, onPlaybackStart, onStatus }: VodViewProps
                 {loading ? 'Loading...' : 'Load more'}
               </button>
             ) : null}
-            empty={loading ? 'Searching titles...' : year && items.length > 0 ? (hasMore ? 'No titles from this period in this batch. Load more to continue searching.' : 'No titles from this period.') : deferredSearch ? (hasMore ? 'No matching titles in this batch. Load more to continue searching.' : 'No titles match your search.') : 'No titles in this category.'}
+            empty={loading ? 'Searching titles...' : year && items.length > 0 ? (hasMore ? 'No titles from this year in this batch. Load more to continue searching.' : 'No titles from this year.') : deferredSearch ? (hasMore ? 'No matching titles in this batch. Load more to continue searching.' : 'No titles match your search.') : 'No titles in this category.'}
           />
         )}
         </>}

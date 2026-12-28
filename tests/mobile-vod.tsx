@@ -178,9 +178,9 @@ async function run() {
   };
   value(search, ''); await until(() => document.body.textContent?.includes('Test Movie'), 'catalogue for years');
   const offered = Array.from(yearSelect.options).map(o => o.value).join();
-  assert(offered === ',2020s,2026', 'Complete lists offer only the periods they contain');
-  await pickYear('2020s');
-  assert(document.body.textContent?.includes('Test Movie'), 'Decade keeps its titles');
+  assert(offered === ',2026', 'Complete lists offer only the years they contain');
+  await pickYear('2026');
+  assert(document.body.textContent?.includes('Test Movie'), 'Year keeps its titles');
   state.years = true;
   const pagesRead = () => calls.filter(c => c.cmd === 'vod_items' && c.args.search === 'years').map(c => Number(c.args.page));
   await pickYear('');

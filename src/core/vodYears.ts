@@ -1,6 +1,6 @@
 import type { VodItem } from './types';
 
-/** Selected period: '' (any), 'unknown', a decade such as '1990s' or a year such as '1994'. */
+/** Selected year: '' (any), 'unknown' or a year such as '1994'. */
 export type YearFilter = string;
 export interface YearOption { value: YearFilter; label: string }
 
@@ -19,12 +19,11 @@ export function vodYear(item: Pick<VodItem, 'name' | 'year'>, now = new Date().g
 export function matchesYear(year: number | null, filter: YearFilter) {
   if (!filter) return true;
   if (filter === 'unknown') return year === null;
-  if (year === null) return false;
-  return filter.endsWith('s') ? Math.floor(year / 10) * 10 === parseInt(filter, 10) : year === Number(filter);
+  return year === Number(filter);
 }
 
 /**
- * Periods to offer. A complete list shows only what it contains, with counts. A partially loaded
+ * Years to offer. A complete list shows only what it contains, with counts. A partially loaded
  * one (MAC portals) offers every year, because later pages can hold years not seen yet.
  */
 export function yearOptions(years: (number | null)[], partial: boolean, now = new Date().getFullYear()) {
@@ -34,17 +33,11 @@ export function yearOptions(years: (number | null)[], partial: boolean, now = ne
     if (year === null) unknown++; else totals.set(year, (totals.get(year) ?? 0) + 1);
   }
   if (partial) for (let year = FIRST_YEAR; year <= now; year++) if (!totals.has(year)) totals.set(year, 0);
-  const decades = new Map<number, number>();
-  for (const [year, total] of totals) {
-    const decade = Math.floor(year / 10) * 10;
-    decades.set(decade, (decades.get(decade) ?? 0) + total);
-  }
-  const list = (source: Map<number, number>, suffix: string): YearOption[] => [...source]
+  const list: YearOption[] = [...totals]
     .sort(([a], [b]) => b - a)
-    .map(([year, total]) => ({ value: `${year}${suffix}`, label: partial ? `${year}${suffix}` : count(`${year}${suffix}`, total) }));
+    .map(([year, total]) => ({ value: String(year), label: partial ? String(year) : count(String(year), total) }));
   return {
-    decades: list(decades, 's'),
-    years: list(totals, ''),
+    years: list,
     unknown: partial ? 'Unknown year' : unknown ? count('Unknown year', unknown) : '',
   };
 }
