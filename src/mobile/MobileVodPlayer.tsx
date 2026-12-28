@@ -5,6 +5,7 @@ import { api } from '../core/api';
 import type { VodPlayRequest } from '../core/types';
 import type { SubtitleContext, SubtitleFile } from '../core/subtitles';
 import { downloadSourceKey } from '../core/downloads';
+import { rememberSubtitle } from '../core/vodSubtitleMemory';
 import { VodSubtitles } from '../core/components/VodSubtitles';
 import type { StreamFormat } from '../core/stream';
 import { cn } from '../core/utils';
@@ -60,6 +61,7 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
   const [delay, setDelay] = useState(playback.subtitleDelay ?? 0);
   const [busy, setBusy] = useState(false);
   const saveSubtitle = async (file: SubtitleFile | null, label: string, value: number) => {
+    rememberSubtitle(playback.key, file, label, value);
     const list = await api.downloadList();
     const saved = list.find(entry => playback.downloadId ? entry.id === playback.downloadId : entry.sourceKey === downloadSourceKey(playback.subscriptionId!, playback.request!) && ['complete', 'downloading'].includes(entry.status));
     if (saved) await api.downloadSetSubtitle(saved.id, file?.id ?? null, label, value);
@@ -232,8 +234,8 @@ export function MobileVodPlayer({ playback, onClose, onStatus }: Props) {
         )}
       </div>
       {subtitlesOpen && <div className="absolute inset-0 z-[60]" style={safePadding('0.5rem')}><VodSubtitles context={playback.context} selected={subtitle} onClose={() => setSubtitlesOpen(false)} onSelect={(file, label) => {
-        setSubtitle(file); setSubtitleLabel(label);
-        void saveSubtitle(file, label, delay).catch(error => onStatus(String(error)));
+        setSubtitle(file); setSubtitleLabel(label); setDelay(0);
+        void saveSubtitle(file, label, 0).catch(error => onStatus(String(error)));
       }} /></div>}
     </div>
   );

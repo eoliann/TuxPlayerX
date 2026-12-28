@@ -27,6 +27,7 @@
     "allow-subtitle-download",
     "allow-source-download",
     "allow-subtitle-import",
+    "allow-subtitle-cached",
     "core:default",
     "dialog:allow-open",
     "dialog:allow-save",

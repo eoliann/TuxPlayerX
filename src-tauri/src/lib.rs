@@ -889,6 +889,7 @@ pub fn run() {
             subtitles::subtitle_search,
             subtitles::subtitle_download,
             subtitles::subtitle_import,
+            subtitles::subtitle_cached,
             app_info,
             check_for_update,
             current_platform,

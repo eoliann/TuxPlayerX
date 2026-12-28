@@ -7,7 +7,7 @@ import type { DownloadEntry } from '../src/core/downloads';
 
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 const checks: string[] = [];
-const state = { configured: false, loggedIn: false, failVlc: true, noResults: false, offline: false, noSubscriptions: false, years: false };
+const state = { configured: false, loggedIn: false, failVlc: true, noResults: false, offline: false, noSubscriptions: false, years: false, cacheCleared: false };
 let downloads: DownloadEntry[] = [];
 const srt = '1\n00:00:00,050 --> 00:00:02,000\nBună seara! Știință și țară.';
 let videoUrl = '';
@@ -55,6 +55,7 @@ testWindow.__TAURI_INTERNALS__ = {
       case 'subtitle_search': return { items: state.noResults ? [] : [{ fileId: 123, name: 'movie.ro.srt', release: 'Test Movie BluRay', language: 'ro', downloads: 42, hearingImpaired: false }], totalPages: 1 };
       case 'subtitle_download': return { id: 'a'.repeat(64), content: srt };
       case 'subtitle_import': return { id: 'b'.repeat(64), content: args.content };
+      case 'subtitle_cached': if (state.cacheCleared) throw new Error('Subtitle cache missing.'); return { id: args.id, content: srt };
       case 'open_external_player': if (state.failVlc) throw new Error('VLC test failure'); return;
       default: throw new Error(`Unexpected command: ${cmd}`);
     }
@@ -146,6 +147,11 @@ async function run() {
   await wait(4400);
   assert(controls.inert, 'Closing subtitle selection resumes automatic hiding');
   player.click(); await wait(80);
+  document.querySelector<HTMLButtonElement>('[aria-label="Close player"]')!.click(); await wait(80);
+  const downloaded = calls.filter(c => c.cmd === 'subtitle_download').length;
+  (await until(() => Array.from(document.querySelectorAll('button')).find(b => /^(Play|Resume from .*)$/.test(b.textContent?.trim() || '')), 'replay')).click();
+  assert(Math.abs((await caption()).cues![0].startTime - 1.55) < 0.001, 'Reopening a title restores its subtitle and delay');
+  assert(calls.filter(c => c.cmd === 'subtitle_download').length === downloaded, 'Restoring a subtitle does not download it again');
   document.querySelector<HTMLButtonElement>('[aria-label="Close player"]')!.click(); await wait(80);
   await click('Back'); await click('Downloads (1)');
   assert(document.querySelector('progress') && !button('Play offline'), 'Mobile library shows progress and blocks incomplete playback');

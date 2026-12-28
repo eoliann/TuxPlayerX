@@ -246,6 +246,10 @@ pub fn load_cached(app: &tauri::AppHandle, id: &str) -> Result<Subtitle, String>
 #[tauri::command(async)]
 pub fn subtitle_import(app: tauri::AppHandle, content: String) -> Result<Subtitle, String> { store(&app, content) }
 
+/// Reopens a subtitle already on this device, without contacting any subtitle service.
+#[tauri::command(async)]
+pub fn subtitle_cached(app: tauri::AppHandle, id: String) -> Result<Subtitle, String> { load_cached(&app, &id) }
+
 #[tauri::command]
 pub async fn subtitle_download(app: tauri::AppHandle, service: State<'_, SubtitleService>, file_id: u64) -> Result<Subtitle, String> {
     let info = request(&credentials(&app, &service)?, Method::POST, "/download", Some(json!({"file_id": file_id, "sub_format": "srt"}))).await?;
