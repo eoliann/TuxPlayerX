@@ -3,6 +3,7 @@ package com.eoliann.tuxplayerx
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
@@ -56,6 +57,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(SafeArea(), "TuxSafeArea")
     webView.addJavascriptInterface(ExternalLinks(), "TuxExternal")
     webView.addJavascriptInterface(ScreenOrientation(), "TuxScreen")
+    webView.addJavascriptInterface(DeviceKind(), "TuxDevice")
   }
 
   inner class SafeArea {
@@ -76,6 +78,14 @@ class MainActivity : TauriActivity() {
         false
       }
     }
+  }
+
+  /** TVs and TV boxes (no touchscreen) get a QR code instead of a web link. */
+  inner class DeviceKind {
+    @JavascriptInterface
+    fun isTv(): Boolean =
+      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
   }
 
   /** The player's fullscreen button: turns the screen to landscape (even with auto-rotate off), then releases it. */
