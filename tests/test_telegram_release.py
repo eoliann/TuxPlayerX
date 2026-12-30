@@ -79,6 +79,8 @@ class TelegramReleaseTests(unittest.TestCase):
                 self.assertIn(part, calls[0]["text"])
             for part in excluded:
                 self.assertNotIn(part, calls[0]["text"])
+            for part in ("New TuxPlayerX version", "Versiune nouă TuxPlayerX", "Free and open source", "Gratuit și open source"):
+                self.assertIn(part, calls[0]["text"])
 
     def test_bad_configuration_does_not_echo_secret_values(self):
         for value in ["-100222:0", "-100222:42:43", "bad-private-value"]:
