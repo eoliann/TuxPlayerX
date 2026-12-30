@@ -66,6 +66,20 @@ class TelegramReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             telegram.destinations(env, "v2.1.1", "TG_CHATS_ANDROID")
 
+    def test_group_topics_get_one_message_per_matching_release(self):
+        env = {"TG_GROUP_DESKTOP": "-100555:2", "TG_GROUP_ANDROID": "-100555:4"}
+        assets = [{"name": name, "url": f"https://example.test/{name}"} for name in ("TuxPlayerXSetup.exe", "TuxPlayerX_amd64.deb", "TuxPlayerX_x86_64.rpm", "TuxPlayerX-android.apk")]
+        for tag, topic, included, excluded in (("v2.2.9", 2, (".exe", ".deb", ".rpm"), (".apk",)), ("android-v1.4.0", 4, (".apk",), (".exe", ".deb", ".rpm"))):
+            calls = []
+            texts = telegram.messages({"name": tag, "url": "https://example.test/release", "assets": assets}, tag)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(telegram.deliver("test-token", telegram.destinations(env, tag), texts, lambda token, method, fields: calls.append(fields) or {"ok": True}), 0)
+            self.assertEqual([call["message_thread_id"] for call in calls], [topic])
+            for part in included:
+                self.assertIn(part, calls[0]["text"])
+            for part in excluded:
+                self.assertNotIn(part, calls[0]["text"])
+
     def test_bad_configuration_does_not_echo_secret_values(self):
         for value in ["-100222:0", "-100222:42:43", "bad-private-value"]:
             with self.assertRaises(ValueError) as error:
