@@ -4,7 +4,7 @@ import { UpdateInfo } from './types';
 
 const DISMISSED_KEY = 'tuxplayerx.dismissedUpdate';
 const FIRST_CHECK_DELAY_MS = 5_000;
-const RECHECK_MS = 12 * 3_600_000;
+const RECHECK_MS = 3_600_000;
 
 function readDismissed() {
   try {
@@ -15,7 +15,8 @@ function readDismissed() {
 }
 
 /**
- * Looks for a newer release of this edition shortly after startup and every 12 hours while the app runs.
+ * Looks for a newer release of this edition shortly after startup and every hour while the app runs. Timers stop
+ * while a computer sleeps or Android pauses the app, so an overdue check also runs when the app is shown again.
  * `update` is set only for a newer version the user has not dismissed; `checkNow` is the manual check.
  */
 export function useUpdateCheck(enabled: boolean) {
@@ -24,12 +25,23 @@ export function useUpdateCheck(enabled: boolean) {
 
   useEffect(() => {
     if (!enabled) return;
-    const check = () => api.checkForUpdate().then(setLatest).catch(() => undefined);
+    let lastCheck = Date.now();
+    const check = () => {
+      lastCheck = Date.now();
+      api.checkForUpdate().then(setLatest).catch(() => undefined);
+    };
+    const checkIfDue = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastCheck >= RECHECK_MS) check();
+    };
     const first = window.setTimeout(check, FIRST_CHECK_DELAY_MS);
     const repeat = window.setInterval(check, RECHECK_MS);
+    document.addEventListener('visibilitychange', checkIfDue);
+    window.addEventListener('focus', checkIfDue);
     return () => {
       window.clearTimeout(first);
       window.clearInterval(repeat);
+      document.removeEventListener('visibilitychange', checkIfDue);
+      window.removeEventListener('focus', checkIfDue);
     };
   }, [enabled]);
 
