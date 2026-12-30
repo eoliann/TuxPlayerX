@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { RemoteStatus } from './remote';
 import type { SubtitleFile, SubtitleStatus, SubtitleSearch, SubtitleContext } from './subtitles';
+import type { StorageArea, StorageCleared, StorageInfo } from './storage';
 import type { DownloadEntry, DownloadPlayback, DownloadRequest } from './downloads';
 import {
   Channel, ChannelLoadResult, EpgChannelKey, EpgGridItem, EpgNow, EpgProgram, ImportSummary, SeriesInfo, Subscription, SubscriptionInfo,
@@ -19,6 +20,9 @@ export const api = {
   downloadDelete: (id: string) => invoke<void>('download_delete', { id }),
   downloadPlay: (id: string) => invoke<DownloadPlayback>('download_play', { id }),
   downloadSetSubtitle: (id: string, subtitleId: string | null, label: string, delay: number) => invoke<void>('download_set_subtitle', { id, subtitleId, label, delay }),
+  storageInfo: () => invoke<StorageInfo>('storage_info'),
+  storageOpen: (area: StorageArea) => invoke<void>('storage_open', { area }),
+  storageClear: (area: StorageArea) => invoke<StorageCleared>('storage_clear', { area }),
   subtitleStatus: () => invoke<SubtitleStatus>('subtitle_status'),
   subtitleSaveKey: (key: string, provider = 'OpenSubtitles') => invoke<void>('subtitle_save_key', { key, provider }),
   subtitleLogin: (username: string, password: string) => invoke<void>('subtitle_login', { username, password }),

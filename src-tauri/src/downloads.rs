@@ -135,7 +135,7 @@ struct Store {
 #[derive(Default)]
 pub struct DownloadManager { inner: Arc<Mutex<Store>> }
 
-fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|_| "Download folder unavailable.")?.join("downloads"))
 }
 
@@ -396,15 +396,47 @@ pub fn download_delete(app: tauri::AppHandle, manager: State<DownloadManager>, i
     let dir = root(&app)?;
     let mut store = manager.inner.lock().map_err(|_| "Offline library unavailable.")?;
     load(&dir, &mut store)?;
-    let entry = store.entries.get(&id).ok_or("Download not found.")?;
+    remove(&dir, &mut store, &id)
+}
+
+/// Deletes one library item: its video, partial file, subtitle and details.
+fn remove(dir: &Path, store: &mut Store, id: &str) -> Result<(), String> {
+    let entry = store.entries.get(id).ok_or("Download not found.")?;
     if active(&entry.status) { return Err("Cancel this download before removing it.".into()); }
     for name in [format!("{id}.{}", entry.extension), format!("{id}.part"), format!("{id}.json.tmp"), format!("{id}.srt")] {
         let path = dir.join(name);
         if path.exists() { std::fs::remove_file(path).map_err(|_| "Could not remove the video file. Close it in the player first.")?; }
     }
     std::fs::remove_file(dir.join(format!("{id}.json"))).map_err(|_| "Could not remove download details.")?;
-    store.entries.remove(&id); store.tasks.remove(&id);
+    store.entries.remove(id); store.tasks.remove(id);
     Ok(())
+}
+
+/// Finished videos, and the space taken by everything in the library folder (subtitles and partial files included).
+pub(crate) fn usage(app: &tauri::AppHandle, manager: &DownloadManager) -> Result<crate::storage::Usage, String> {
+    let dir = root(app)?;
+    let mut store = manager.inner.lock().map_err(|_| "Offline library unavailable.")?;
+    load(&dir, &mut store)?;
+    let files = store.entries.values().filter(|e| e.status == "complete").count() as u64;
+    let bytes = std::fs::read_dir(&dir).map_err(|_| "Could not read the offline library.")?
+        .flatten().filter_map(|f| f.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
+    Ok(crate::storage::Usage { files, bytes, path: dir.to_string_lossy().into_owned() })
+}
+
+/// Empties the library. Running downloads stay, and one locked file does not stop the others from being removed.
+pub(crate) fn clear(app: &tauri::AppHandle, manager: &DownloadManager) -> Result<crate::storage::Cleared, String> {
+    let dir = root(app)?;
+    let mut store = manager.inner.lock().map_err(|_| "Offline library unavailable.")?;
+    load(&dir, &mut store)?;
+    Ok(clear_store(&dir, &mut store))
+}
+
+fn clear_store(dir: &Path, store: &mut Store) -> crate::storage::Cleared {
+    let mut result = crate::storage::Cleared::default();
+    for id in store.entries.keys().cloned().collect::<Vec<_>>() {
+        if remove(dir, store, &id).is_ok() { result.removed += 1 } else { result.kept += 1 }
+    }
+    result
 }
 
 #[derive(Serialize)]
@@ -637,6 +669,24 @@ mod tests {
             assert_eq!(restored.entries[&id].status, entry.status);
             clean_test(&dir, &id);
         }
+    }
+
+    #[test]
+    fn clearing_the_library_keeps_running_downloads() {
+        let (done, running) = (crate::security::random_token(), crate::security::random_token());
+        let dir = std::env::temp_dir().join(format!("tuxplayerx-download-test-{done}"));
+        std::fs::create_dir(&dir).unwrap();
+        let mut store = Store { loaded: true, ..Store::default() };
+        for (id, status) in [(&done, "complete"), (&running, "downloading")] {
+            let mut entry = test_entry(id); entry.status = status.into();
+            persist(&dir, &entry).unwrap();
+            store.entries.insert(id.clone(), entry);
+        }
+        for name in [format!("{done}.mp4"), format!("{done}.srt"), format!("{running}.part")] { std::fs::write(dir.join(name), b"x").unwrap(); }
+        assert_eq!(clear_store(&dir, &mut store), crate::storage::Cleared { removed: 1, kept: 1 });
+        for suffix in ["mp4", "srt", "json"] { assert!(!dir.join(format!("{done}.{suffix}")).exists()); }
+        assert!(store.entries.contains_key(&running) && dir.join(format!("{running}.part")).exists());
+        clean_test(&dir, &running);
     }
 
     #[test]

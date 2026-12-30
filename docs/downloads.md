@@ -18,7 +18,7 @@ Cancel stops the transfer and removes the partial file. A disk-full error, exhau
 
 ## Files and subtitles
 
-Video files and the local library index are stored in the application's data directory, under `downloads/`. They remain until you choose **Remove → Delete saved file**. Removing a library item deletes only that item's app-managed video, subtitle and metadata. Application backup/restore does not include these large media files.
+Video files and the local library index are stored in the application's data directory, under `downloads/`. They remain until you choose **Remove → Delete saved file**, or **Settings → Storage → Delete all**, which keeps only running downloads. The same section shows the space used and, on desktop, opens the folder. Removing a library item deletes only that item's app-managed video, subtitle and metadata. Application backup/restore does not include these large media files.
 
 If an external subtitle is selected when a download begins, it is copied into the library. Subtitles selected afterward for the same movie/episode are saved with the library item too. Closing playback saves the current subtitle and delay; the delay is also saved when its field loses focus. The offline subtitle copy survives clearing the temporary subtitle cache. You may search for a different subtitle when online or import a local `.srt` while offline.
 

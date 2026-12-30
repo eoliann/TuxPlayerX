@@ -32,7 +32,7 @@ Keys are stored separately from application backups, in `opensubtitles-key`, `su
 
 Passwords are sent over HTTPS only for login and are not persisted by TuxPlayerX. Bearer tokens stay in backend memory until sign-out or application exit. Selected services receive the title or IMDb ID, language and applicable year and episode filters. Stream URLs and IPTV credentials stay private. Searches are performed only on request.
 
-Imported/downloaded subtitles are cached as content-addressed SRT files in the application's cache directory (`subtitles/`), so VLC can read them. They are not included in application backups. VLC receives a local subtitle file; no OpenSubtitles credentials are passed to VLC. Downloads use HTTPS. Subs.ro requires its own key for downloads. OpenSubtitles and SubDL file requests are anonymous.
+Imported/downloaded subtitles are cached as content-addressed SRT files in the application's cache directory (`subtitles/`), so VLC can read them. They are not included in application backups. **Settings → Storage** shows how much space they use and can delete them all; on desktop it also opens the folder. Reopened titles then need their subtitle loaded again. VLC receives a local subtitle file; no OpenSubtitles credentials are passed to VLC. Downloads use HTTPS. Subs.ro requires its own key for downloads. OpenSubtitles and SubDL file requests are anonymous.
 
 Title searches do not verify the exact video release. A different edit or frame rate may require another subtitle rather than a constant timing offset. Native subtitle support can vary with the installed WebView and stream; VLC remains the fallback.
 

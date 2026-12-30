@@ -7,6 +7,7 @@ mod security;
 mod updates;
 mod subtitles;
 mod downloads;
+mod storage;
 mod remote;
 mod xtream;
 
@@ -881,6 +882,9 @@ pub fn run() {
             downloads::download_delete,
             downloads::download_play,
             downloads::download_set_subtitle,
+            storage::storage_info,
+            storage::storage_open,
+            storage::storage_clear,
             subtitles::subtitle_status,
             subtitles::sources::source_download,
             subtitles::subtitle_save_key,
