@@ -130,16 +130,37 @@ def messages(release, tag):
     def message(title, description, links):
         return f'📢 <b>{title}</b>\n<b>{name}</b> (tag: <code>{escape(tag)}</code>)\n\n👉 {description}\nCod gratuit și open source, fără reclame sau spyware.\n\n👉 <a href="{url}">Mergi la pagina noii versiuni</a>{links}'
 
+    def bilingual(title_en, title_ro, text_en, text_ro, links):
+        return (
+            f'📢 <b>{title_en}</b>\n📢 <b>{title_ro}</b>\n\n<b>{name}</b> (tag: <code>{escape(tag)}</code>)\n\n'
+            f'🇬🇧 {text_en} Free and open source, no ads or spyware.\n\n'
+            f'🇷🇴 {text_ro} Gratuit și open source, fără reclame sau spyware.\n\n'
+            f'👉 <a href="{url}">Release page / Pagina versiunii</a>{links}'
+        )
+
     if tag.startswith("android-"):
+        group = bilingual(
+            "New TuxPlayerX version for Android and Android TV!",
+            "Versiune nouă TuxPlayerX pentru Android și Android TV!",
+            "IPTV player for phones, tablets and Android TV: M3U playlists, MAC portal subscriptions, TV guide and catch-up.",
+            "Player IPTV pentru telefoane, tablete și Android TV: liste M3U, abonamente MAC portal, ghid TV și catch-up.",
+            link("TuxPlayerX-android.apk", "Android (.apk)"),
+        )
         text = message("TuxPlayerX pentru Android are o nouă versiune!", "Player IPTV pentru telefoane, tablete și Android TV: liste M3U, abonamente MAC portal, ghid TV și catch-up.", link("TuxPlayerX-android.apk", "Descarcă APK-ul"))
-        return {"TG_CHATS_ANDROID": text, "TG_CHATS": text, "TG_GROUP_ANDROID": text}
+        return {"TG_CHATS_ANDROID": text, "TG_CHATS": text, "TG_GROUP_ANDROID": group}
     windows = link("TuxPlayerXSetup.exe", "Windows (.exe)")
     linux = link("TuxPlayerX_amd64.deb", "Linux Debian/Ubuntu/Mint (.deb)") + link("TuxPlayerX_x86_64.rpm", "Linux Fedora/openSUSE (.rpm)")
     return {
         "TG_CHATS_WINDOWS": message("TuxPlayerX pentru Windows are o nouă versiune!", "Player IPTV pentru Windows: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.", windows),
         "TG_CHATS_LINUX": message("TuxPlayerX pentru Linux are o nouă versiune!", "Player IPTV pentru Linux: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.", linux),
         "TG_CHATS": message("TuxPlayerX are o nouă versiune pe GitHub!", "Player IPTV pentru Linux și Windows: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.", windows + linux),
-        "TG_GROUP_DESKTOP": message("TuxPlayerX pentru Windows și Linux are o nouă versiune!", "Player IPTV pentru Windows și Linux: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.", windows + linux),
+        "TG_GROUP_DESKTOP": bilingual(
+            "New TuxPlayerX version for Windows and Linux!",
+            "Versiune nouă TuxPlayerX pentru Windows și Linux!",
+            "IPTV player for Windows and Linux: M3U playlists, MAC portal subscriptions, TV guide, movies and series.",
+            "Player IPTV pentru Windows și Linux: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.",
+            windows + linux,
+        ),
     }
 
 
