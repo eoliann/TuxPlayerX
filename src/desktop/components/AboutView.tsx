@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Download, ExternalLink, Github, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Download, ExternalLink, Github, Globe, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AppInfo, UpdateInfo } from '../../core/types';
 import { cn } from '../../core/utils';
 import { api } from '../../core/api';
 import { APP_NAME, APP_VERSION } from '../../core/appMeta';
+import { PROJECT_PAGE_URL } from '../../core/projectPage';
 
 interface Props {
   onStatus: (status: string) => void;
@@ -60,6 +61,7 @@ export function AboutView({ onStatus, onCheckUpdate, onDownloadUpdate }: Props) 
               <RefreshCw size={16} className={cn(checking && 'animate-spin')} /> Check for updates
             </button>
           )}
+          <button onClick={() => open(PROJECT_PAGE_URL)} className="btn-secondary"><Globe size={16} /> TuxPlayerX page</button>
           <button onClick={() => open(info?.downloadUrl)} className="btn-secondary"><Github size={16} /> Releases</button>
           <button onClick={() => open('https://github.com/eoliann')} className="btn-secondary"><ExternalLink size={16} /> Author GitHub</button>
         </div>

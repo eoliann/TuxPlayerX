@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, ExternalLink, Moon, RefreshCw, Save, Sun } from 'lucide-react';
+import { Download, ExternalLink, Globe, Moon, RefreshCw, Save, Sun } from 'lucide-react';
 import { AppInfo, AppSettings, UpdateInfo } from '../core/types';
 import { api } from '../core/api';
 import { RemoteDeviceSettings } from '../core/components/RemoteDeviceSettings';
+import { ProjectPageQr } from '../core/components/ProjectPageQr';
 import { ANDROID_VERSION, APP_NAME } from '../core/appMeta';
+import { PROJECT_PAGE_URL, isTvDevice } from '../core/projectPage';
 import { cn } from '../core/utils';
 
 interface Props {
@@ -41,6 +43,8 @@ export function MobileSettings({ settings, onSettings, onStatus, onCheckUpdate, 
     onSettings(next);
     api.saveSettings(next).catch((error) => onStatus(String(error)));
   };
+
+  const openLink = (url: string) => api.openUrl(url).catch((error) => onStatus(String(error)));
 
   const save = async () => {
     try {
@@ -129,9 +133,26 @@ export function MobileSettings({ settings, onSettings, onStatus, onCheckUpdate, 
           </button>
         )}
         {info?.repository && (
-          <button type="button" onClick={() => api.openUrl(`https://github.com/${info.repository}`).catch((error) => onStatus(String(error)))} className="btn-secondary ml-2 mt-3">
+          <button type="button" onClick={() => openLink(`https://github.com/${info.repository}`)} className="btn-secondary ml-2 mt-3">
             <ExternalLink size={16} /> Project on GitHub
           </button>
+        )}
+        {isTvDevice() ? (
+          // One focusable block, so the remote scrolls the whole code into view.
+          <button type="button" onClick={() => openLink(PROJECT_PAGE_URL)} className="mt-3 flex w-full items-center gap-4 rounded-2xl border border-white/10 p-3 text-left light:border-slate-200">
+            <ProjectPageQr className="h-40 w-40 shrink-0 rounded-lg" />
+            <span className="min-w-0">
+              <span className="block font-black">TuxPlayerX page</span>
+              <span className="mt-1 block text-xs text-slate-400 light:text-slate-500">Scan with your phone for downloads and the Telegram group.</span>
+              <span className="mt-2 block break-all text-xs text-cyan-400">{PROJECT_PAGE_URL.replace('https://', '')}</span>
+            </span>
+          </button>
+        ) : (
+          <div>
+            <button type="button" onClick={() => openLink(PROJECT_PAGE_URL)} className="btn-secondary mt-3">
+              <Globe size={16} /> TuxPlayerX page
+            </button>
+          </div>
         )}
       </div>
     </div>
