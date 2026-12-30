@@ -12,7 +12,7 @@
 <meta property="og:title" content="TuxPlayerX">
 <meta property="og:description" content="Free, open-source player for your own M3U playlists and MAC portals, on Windows, Linux, Android and Android TV.">
 <meta property="og:url" content="https://eoliann.github.io/TuxPlayerX/">
-<meta property="og:image" content="https://eoliann.github.io/TuxPlayerX/img/player-dark.png">
+<meta property="og:image" content="https://eoliann.github.io/TuxPlayerX/img/preview.png">
 <meta name="twitter:card" content="summary_large_image">
 <style>
 :root{color-scheme:light;--sky:#3fc5ff;--deep:#1fa9e6;--ink:#0d151e;--night:#111a24;--green:#38e29a;--pale:#eaf8ff}
@@ -50,7 +50,7 @@ nav .logo{display:flex;align-items:center;gap:.6rem;margin-right:auto;font-weigh
 .top{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:1.5rem 3rem;align-items:end;padding:clamp(28px,5vw,64px) 0 clamp(28px,4vw,48px)}
 .top p{font-size:clamp(1.1rem,1.6vw,1.3rem);line-height:1.45;margin-bottom:1.4rem}
 
-.split{--p:50%;position:relative;aspect-ratio:1442/860;border-radius:16px;overflow:hidden;background:var(--night);box-shadow:0 26px 60px #06121f80;outline:1px solid #ffffff30}
+.split{--p:50%;position:relative;aspect-ratio:1440/860;border-radius:16px;overflow:hidden;background:var(--night);box-shadow:0 26px 60px #06121f80;outline:1px solid #ffffff30}
 .split img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:bottom}
 .split img+img{clip-path:inset(0 0 0 var(--p))}
 .split i{position:absolute;top:0;bottom:0;left:var(--p);width:4px;margin-left:-2px;background:var(--green);pointer-events:none}
@@ -81,7 +81,7 @@ nav .logo{display:flex;align-items:center;gap:.6rem;margin-right:auto;font-weigh
 .steps{list-style:none;counter-reset:s;margin:1.8rem 0 0;padding:0;display:grid;gap:1.3rem}
 .steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:1rem}
 .steps li::before{content:counter(s);display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--ink);color:#fff;font-weight:800}
-.shot{aspect-ratio:1442/860;overflow:hidden;border-radius:16px;box-shadow:0 20px 45px #0d151e40}
+.shot{aspect-ratio:1440/860;overflow:hidden;border-radius:16px;box-shadow:0 20px 45px #0d151e40}
 .shot img{width:100%;height:100%;object-fit:cover;object-position:bottom}
 
 .portal{background:var(--green)}
@@ -94,7 +94,12 @@ footer{background:var(--ink);color:#c5d3df;padding:44px max(5vw,20px);font-size:
 footer .in{display:flex;flex-wrap:wrap;gap:1rem 2rem;align-items:center}
 footer p{margin-right:auto}
 footer a{color:#fff;padding:.5rem 0}
-@media(max-width:860px){.top,.two,.note,.feat{grid-template-columns:minmax(0,1fr)}.dl,.portal .steps{grid-template-columns:minmax(0,1fr)}.portal .steps li{grid-template-columns:44px minmax(0,1fr)}.hero::before{left:20%}}
+.views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px;margin-top:56px}
+.views figure,.phones figure{margin:0}
+.views figcaption,.phones figcaption{margin-top:14px}
+.phones{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:32px;align-items:center;margin-top:56px}
+.phones img{width:240px;border-radius:26px;border:6px solid var(--ink);box-shadow:0 20px 45px #0d151e40}
+@media(max-width:860px){.views{grid-template-columns:minmax(0,1fr)}.phones{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.phones>div{grid-column:1/-1}.phones img{width:100%;border-width:4px;border-radius:20px}.top,.two,.note,.feat{grid-template-columns:minmax(0,1fr)}.dl,.portal .steps{grid-template-columns:minmax(0,1fr)}.portal .steps li{grid-template-columns:44px minmax(0,1fr)}.hero::before{left:20%}}
 @media(max-width:560px){nav .sec{display:none}.btn{width:100%}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
@@ -114,7 +119,7 @@ footer a{color:#fff;padding:.5rem 0}
     <div><p data-ro="TuxPlayerX este un player gratuit, cu sursă deschisă, pentru listele tale M3U și portalurile MAC. Rulează pe Windows, Linux, Android și Android TV.">TuxPlayerX is a free, open-source player for your own M3U playlists and MAC portals. It runs on Windows, Linux, Android and Android TV.</p>
     <div class="row"><a class="btn solid" href="#download" data-ro="Descarcă TuxPlayerX">Download TuxPlayerX</a><a class="btn" href="https://github.com/eoliann/TuxPlayerX" data-ro="Vezi codul">View the code</a></div></div>
   </div>
-  <div class="split"><img src="img/player-dark.png" width="1442" height="892" alt="TuxPlayerX player window in dark mode" data-ro-alt="Fereastra TuxPlayerX în modul întunecat"><img src="img/player-light.png" width="1442" height="892" alt="The same window in light mode" data-ro-alt="Aceeași fereastră în modul luminos"><i></i><input id="split" type="range" min="0" max="100" value="50" aria-label="Compare dark and light mode" data-ro-label="Compară modul întunecat cu cel luminos"></div>
+  <div class="split"><img src="img/player-dark.webp" width="2160" height="1290" alt="TuxPlayerX player window in dark mode" data-ro-alt="Fereastra TuxPlayerX în modul întunecat"><img src="img/player-light.webp" width="2160" height="1290" alt="The same window in light mode" data-ro-alt="Aceeași fereastră în modul luminos"><i></i><input id="split" type="range" min="0" max="100" value="50" aria-label="Compare dark and light mode" data-ro-label="Compară modul întunecat cu cel luminos"></div>
   <p class="cap" data-ro="Trage linia ca să compari modul întunecat cu cel luminos. Captură din versiunea pentru Windows.">Drag the line to compare dark and light mode. Shown on Windows.</p>
 </div></header>
 <main>
@@ -149,6 +154,15 @@ footer a{color:#fff;padding:.5rem 0}
       <li data-ro="Navigare cu telecomanda pe Android TV">Remote control navigation on Android TV</li>
       <li data-ro="Copie de rezervă pentru abonamente, favorite și setări">Backup for subscriptions, favorites and settings</li></ul></div>
   </div>
+<div class="views">
+    <figure><div class="shot"><img src="img/guide.webp" width="2160" height="1290" loading="lazy" alt="Full TV guide with demo channels" data-ro-alt="Ghidul TV complet, cu canale demonstrative"></div><figcaption data-ro="Ghidul TV, cu toate canalele pe aceeași axă de timp">The TV guide, with every channel on one timeline</figcaption></figure>
+    <figure><div class="shot"><img src="img/movies.webp" width="2160" height="1290" loading="lazy" alt="Movies page with demo titles" data-ro-alt="Pagina de filme, cu titluri demonstrative"></div><figcaption data-ro="Filme și seriale, cu postere, note și filtru după an">Movies and series, with posters, ratings and a year filter</figcaption></figure>
+  </div>
+  <div class="phones">
+    <div><h3 data-ro="Pe telefon, tabletă și televizor">On phones, tablets and TVs</h3><p data-ro="Aplicația Android are propria interfață, pentru ecran tactil și pentru telecomandă.">The Android app has its own interface, made for touch and for the TV remote.</p></div>
+    <figure><img src="img/phone-live.webp" width="780" height="1688" loading="lazy" alt="Live channels on a phone" data-ro-alt="Canale live pe telefon"></figure>
+    <figure><img src="img/phone-movies.webp" width="780" height="1688" loading="lazy" alt="Movies on a phone" data-ro-alt="Filme pe telefon"></figure>
+  </div>
 </div></section>
 
 <section class="band pale"><div class="in two">
@@ -156,7 +170,7 @@ footer a{color:#fff;padding:.5rem 0}
     <li><div><h3 data-ro="Adaugă abonamentul">Add your subscription</h3><p data-ro="Alege M3U sau MAC și completează adresa primită de la furnizorul tău.">Choose M3U or MAC and enter the address your provider gave you.</p></div></li>
     <li><div><h3 data-ro="Încarcă lista">Load the list</h3><p data-ro="Canalele se păstrează local, ca să se deschidă repede data viitoare.">Channels are kept on your device, so they open quickly next time.</p></div></li>
     <li><div><h3 data-ro="Alege și urmărește">Pick something and watch</h3><p data-ro="Caută un canal, un film sau un episod și pornește-l.">Find a channel, movie or episode and press play.</p></div></li></ol></div>
-  <div class="shot"><img src="img/subscriptions.png" width="1442" height="892" loading="lazy" alt="Adding a subscription in TuxPlayerX" data-ro-alt="Adăugarea unui abonament în TuxPlayerX"></div>
+  <div class="shot"><img src="img/subscriptions.webp" width="2160" height="1290" loading="lazy" alt="The Subscriptions page in TuxPlayerX" data-ro-alt="Pagina de abonamente din TuxPlayerX"></div>
 </div></section>
 
 <section class="band portal" id="portal"><div class="in">
@@ -166,7 +180,7 @@ footer a{color:#fff;padding:.5rem 0}
     <li><div><h3 data-ro="Creează contul">Create an account</h3><p data-ro="Înregistrează-te în portal și confirmă adresa de e‑mail.">Sign up in the portal and confirm your email address.</p></div></li>
     <li><div><h3 data-ro="Asociază dispozitivul">Pair the device</h3><p data-ro="În aplicație, deschide Settings → Device Portal și scrie codul în portal.">In the app, open Settings → Device Portal and enter its code in the portal.</p></div></li>
     <li><div><h3 data-ro="Trimite abonamentul">Send the subscription</h3><p data-ro="Aplicația îl adaugă singură când este deschisă.">The app adds it by itself while it is open.</p></div></li></ol>
-  <a class="btn solid" href="https://tpx.adymedia.ro/" data-ro="Deschide Device Portal">Open Device Portal</a>
+  <a class="btn solid" href="https://tpx.adymedia.ro/" data-ro="Deschide Device Portal" target="_blank" rel="noopener">Open Device Portal</a>
 </div></section>
 
 <section class="band"><div class="in note">
@@ -182,7 +196,7 @@ const texts=$('[data-ro]').map(e=>[e,e.textContent,e.dataset.ro]);
 const attrs=[...$('[data-ro-alt]').map(e=>[e,'alt',e.alt,e.dataset.roAlt]),...$('[data-ro-label]').map(e=>[e,'aria-label',e.getAttribute('aria-label'),e.dataset.roLabel])];
 const setLang=l=>{const ro=l==='ro';document.documentElement.lang=l;for(const[e,en,r]of texts)e.textContent=ro?r:en;for(const[e,a,en,r]of attrs)e.setAttribute(a,ro?r:en);for(const b of $('[data-lang]'))b.setAttribute('aria-pressed',b.dataset.lang===l)};
 let saved;try{saved=localStorage.getItem('lang')}catch{}
-setLang((saved||navigator.language||'en').toLowerCase().startsWith('ro')?'ro':'en');
+setLang(saved==='ro'?'ro':'en');
 for(const b of $('[data-lang]'))b.onclick=()=>{setLang(b.dataset.lang);try{localStorage.setItem('lang',b.dataset.lang)}catch{}};
 const range=document.getElementById('split'),move=()=>range.parentElement.style.setProperty('--p',range.value+'%');range.oninput=move;move();
 const ua=navigator.userAgent,os=/Android/.test(ua)?'android':/Windows/.test(ua)?'windows':/Linux/.test(ua)?'linux':'';
