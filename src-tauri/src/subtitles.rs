@@ -208,7 +208,7 @@ pub async fn subtitle_search(app: tauri::AppHandle, service: State<'_, SubtitleS
     Ok(json!({"items": items, "totalPages": result["total_pages"].as_u64().unwrap_or(1)}))
 }
 
-fn cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_cache_dir().map_err(|_| "Subtitle cache unavailable.")?.join("subtitles"))
 }
 
@@ -221,6 +221,40 @@ pub(crate) fn store(app: &tauri::AppHandle, content: String) -> Result<Subtitle,
     std::fs::create_dir_all(&dir).map_err(|_| "Could not create subtitle cache.")?;
     std::fs::write(dir.join(format!("{id}.srt")), &content).map_err(|_| "Could not save subtitle.")?;
     Ok(Subtitle { id, content })
+}
+
+/// The cached subtitles themselves: only regular files named like the ones `store` writes, nothing else in the folder.
+fn cached_files(dir: &std::path::Path) -> Result<Vec<(PathBuf, u64)>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err("Could not read the subtitle folder.".into()),
+    };
+    Ok(entries.flatten().filter_map(|file| {
+        let name = file.file_name();
+        let id = name.to_str()?.strip_suffix(".srt")?;
+        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+        // DirEntry::metadata does not follow symbolic links.
+        let info = file.metadata().ok().filter(|m| m.is_file())?;
+        Some((file.path(), info.len()))
+    }).collect())
+}
+
+pub(crate) fn cache_usage(app: &tauri::AppHandle) -> Result<crate::storage::Usage, String> {
+    let dir = cache_dir(app)?;
+    let files = cached_files(&dir)?;
+    Ok(crate::storage::Usage { files: files.len() as u64, bytes: files.iter().map(|f| f.1).sum(), path: dir.to_string_lossy().into_owned() })
+}
+
+/// Subtitles saved together with an offline video are separate copies and stay with that video.
+pub(crate) fn clear_cache(app: &tauri::AppHandle) -> Result<crate::storage::Cleared, String> { clear_dir(&cache_dir(app)?) }
+
+fn clear_dir(dir: &std::path::Path) -> Result<crate::storage::Cleared, String> {
+    let mut result = crate::storage::Cleared::default();
+    for (path, _) in cached_files(dir)? {
+        if std::fs::remove_file(path).is_ok() { result.removed += 1 } else { result.kept += 1 }
+    }
+    Ok(result)
 }
 
 /// Only content-addressed subtitle files created by this module can reach VLC.
@@ -277,5 +311,20 @@ mod tests {
         assert!(api_error(401).contains("Sign in"));
         assert!(api_error(406).contains("allowance"));
         assert!(api_error(429).contains("rate limit"));
+    }
+
+    #[test]
+    fn clearing_removes_only_cached_subtitles() {
+        let dir = std::env::temp_dir().join(format!("tuxplayerx-subtitle-test-{}", crate::security::random_token()));
+        assert_eq!(clear_dir(&dir).unwrap(), crate::storage::Cleared::default());
+        std::fs::create_dir(&dir).unwrap();
+        let cached = dir.join(format!("{}.srt", "a".repeat(64)));
+        std::fs::write(&cached, b"12345").unwrap();
+        std::fs::write(dir.join("notes.srt"), b"mine").unwrap();
+        std::fs::create_dir(dir.join(format!("{}.srt", "b".repeat(64)))).unwrap();
+        assert_eq!(cached_files(&dir).unwrap(), vec![(cached.clone(), 5)]);
+        assert_eq!(clear_dir(&dir).unwrap(), crate::storage::Cleared { removed: 1, kept: 0 });
+        assert!(!cached.exists() && dir.join("notes.srt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

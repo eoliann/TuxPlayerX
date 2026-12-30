@@ -3,6 +3,7 @@ import { Download, ExternalLink, Globe, Moon, RefreshCw, Save, Sun } from 'lucid
 import { AppInfo, AppSettings, UpdateInfo } from '../core/types';
 import { api } from '../core/api';
 import { RemoteDeviceSettings } from '../core/components/RemoteDeviceSettings';
+import { StorageSettings } from '../core/components/StorageSettings';
 import { ProjectPageQr } from '../core/components/ProjectPageQr';
 import { ANDROID_VERSION, APP_NAME } from '../core/appMeta';
 import { PROJECT_PAGE_URL, isTvDevice } from '../core/projectPage';
@@ -116,6 +117,8 @@ export function MobileSettings({ settings, onSettings, onStatus, onCheckUpdate, 
       <button type="button" onClick={save} className="btn-primary w-full justify-center">
         <Save size={18} /> Save settings
       </button>
+
+      <StorageSettings onStatus={onStatus} />
 
       <div className="rounded-3xl border border-white/10 p-4 text-sm light:border-slate-200">
         <div className="font-black">{info?.name || APP_NAME} for Android</div>
