@@ -11,6 +11,8 @@ name: Notify Telegram on Release
 #   TG_CHATS_WINDOWS  chats that get desktop releases (vX.Y.Z) with the Windows installer
 #   TG_CHATS_LINUX    chats that get desktop releases (vX.Y.Z) with the .deb and .rpm packages
 #   TG_CHATS_ANDROID  chats that get Android releases (android-vX.Y.Z) with the APK
+#   TG_GROUP_DESKTOP  Windows/Linux topic of the TuxPlayerX group: one message with all desktop packages
+#   TG_GROUP_ANDROID  Android/Android TV topic of the TuxPlayerX group: Android releases with the APK
 on:
   release:
     types: [published]
@@ -33,6 +35,8 @@ on:
           - TG_CHATS_WINDOWS
           - TG_CHATS_LINUX
           - TG_CHATS_ANDROID
+          - TG_GROUP_DESKTOP
+          - TG_GROUP_ANDROID
 
 permissions:
   contents: read
@@ -47,6 +51,8 @@ jobs:
       TG_CHATS_WINDOWS: ${{ secrets.TG_CHATS_WINDOWS }}
       TG_CHATS_LINUX: ${{ secrets.TG_CHATS_LINUX }}
       TG_CHATS_ANDROID: ${{ secrets.TG_CHATS_ANDROID }}
+      TG_GROUP_DESKTOP: ${{ secrets.TG_GROUP_DESKTOP }}
+      TG_GROUP_ANDROID: ${{ secrets.TG_GROUP_ANDROID }}
       TG_DESTINATION_LIST: ${{ inputs.destination_list || 'all' }}
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
