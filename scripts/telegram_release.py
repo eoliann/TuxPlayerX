@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-LISTS = ("TG_CHATS", "TG_CHATS_WINDOWS", "TG_CHATS_LINUX", "TG_CHATS_ANDROID")
+LISTS = ("TG_CHATS", "TG_CHATS_WINDOWS", "TG_CHATS_LINUX", "TG_CHATS_ANDROID", "TG_GROUP_DESKTOP", "TG_GROUP_ANDROID")
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ class Destination:
 def destinations(env, tag, selected="all", dry_run=False):
     if selected not in (*LISTS, "all"):
         raise ValueError("Unknown Telegram destination list.")
-    relevant = ("TG_CHATS_ANDROID", "TG_CHATS") if tag.startswith("android-") else ("TG_CHATS_WINDOWS", "TG_CHATS_LINUX", "TG_CHATS")
+    relevant = ("TG_CHATS_ANDROID", "TG_CHATS", "TG_GROUP_ANDROID") if tag.startswith("android-") else ("TG_CHATS_WINDOWS", "TG_CHATS_LINUX", "TG_CHATS", "TG_GROUP_DESKTOP")
     keys = LISTS if dry_run else relevant
     if selected != "all":
         if not dry_run and selected not in relevant:
@@ -132,13 +132,14 @@ def messages(release, tag):
 
     if tag.startswith("android-"):
         text = message("TuxPlayerX pentru Android are o nouă versiune!", "Player IPTV pentru telefoane, tablete și Android TV: liste M3U, abonamente MAC portal, ghid TV și catch-up.", link("TuxPlayerX-android.apk", "Descarcă APK-ul"))
-        return {"TG_CHATS_ANDROID": text, "TG_CHATS": text}
+        return {"TG_CHATS_ANDROID": text, "TG_CHATS": text, "TG_GROUP_ANDROID": text}
     windows = link("TuxPlayerXSetup.exe", "Windows (.exe)")
     linux = link("TuxPlayerX_amd64.deb", "Linux Debian/Ubuntu/Mint (.deb)") + link("TuxPlayerX_x86_64.rpm", "Linux Fedora/openSUSE (.rpm)")
     return {
         "TG_CHATS_WINDOWS": message("TuxPlayerX pentru Windows are o nouă versiune!", "Player IPTV pentru Windows: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.", windows),
         "TG_CHATS_LINUX": message("TuxPlayerX pentru Linux are o nouă versiune!", "Player IPTV pentru Linux: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.", linux),
         "TG_CHATS": message("TuxPlayerX are o nouă versiune pe GitHub!", "Player IPTV pentru Linux și Windows: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.", windows + linux),
+        "TG_GROUP_DESKTOP": message("TuxPlayerX pentru Windows și Linux are o nouă versiune!", "Player IPTV pentru Windows și Linux: liste M3U, abonamente MAC portal, ghid TV, filme și seriale.", windows + linux),
     }
 
 
