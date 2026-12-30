@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TuxPlayerX</title>
+<meta name="description" content="Free, open-source player for your own M3U playlists and MAC portals, on Windows, Linux, Android and Android TV.">
+<meta name="theme-color" content="#3fc5ff">
+<link rel="canonical" href="https://eoliann.github.io/TuxPlayerX/">
+<link rel="icon" href="img/favicon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="TuxPlayerX">
+<meta property="og:description" content="Free, open-source player for your own M3U playlists and MAC portals, on Windows, Linux, Android and Android TV.">
+<meta property="og:url" content="https://eoliann.github.io/TuxPlayerX/">
+<meta property="og:image" content="https://eoliann.github.io/TuxPlayerX/img/player-dark.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{color-scheme:light;--sky:#3fc5ff;--deep:#1fa9e6;--ink:#0d151e;--night:#111a24;--green:#38e29a;--pale:#eaf8ff}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,Ubuntu,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,Roboto,Ubuntu,sans-serif;font-weight:800;letter-spacing:-.03em;line-height:1.05;margin:0}
+h1{font-size:clamp(2.6rem,6vw,4.4rem)}
+h2{font-size:clamp(1.9rem,3.6vw,2.7rem)}
+h3{margin:0 0 .3rem;font-size:1.15rem;line-height:1.3}
+p{margin:0;max-width:62ch}
+a{color:inherit}
+img{display:block;max-width:100%;height:auto}
+.band{padding:clamp(48px,7vw,96px) max(5vw,20px)}
+.in{max-width:1200px;margin:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:.6rem 1.4rem;border-radius:12px;font-weight:700;text-decoration:none;border:2px solid var(--ink)}
+.btn:hover{text-decoration:underline;text-underline-offset:4px}
+.solid{background:var(--ink);color:#fff}
+.go{background:var(--green);border-color:var(--green);color:var(--ink)}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.dark :focus-visible,footer :focus-visible{outline-color:var(--green)}
+.row{display:flex;flex-wrap:wrap;gap:.8rem}
+
+.hero{position:relative;background:var(--sky);padding:0 max(5vw,20px);overflow:hidden}
+.hero::before{content:"";position:absolute;top:-12%;left:34%;width:90vh;min-width:760px;aspect-ratio:.87;background:var(--deep);clip-path:polygon(0 0,100% 50%,0 100%)}
+.hero::after{content:"";position:absolute;inset:auto 0 0;height:clamp(70px,11vw,170px);background:var(--night)}
+.hero .in{position:relative;z-index:1}
+nav{display:flex;align-items:center;gap:.4rem 1.4rem;flex-wrap:wrap;padding:1rem 0;font-weight:600}
+nav a{text-decoration:none;padding:.5rem 0}
+nav a:hover{text-decoration:underline;text-underline-offset:5px}
+nav .logo{display:flex;align-items:center;gap:.6rem;margin-right:auto;font-weight:800;font-size:1.15rem}
+.lang{display:flex;border:2px solid var(--ink);border-radius:10px;overflow:hidden}
+.lang button{border:0;background:none;color:var(--ink);font:inherit;font-weight:700;min-width:44px;min-height:40px;cursor:pointer}
+.lang button[aria-pressed=true]{background:var(--ink);color:#fff}
+.top{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:1.5rem 3rem;align-items:end;padding:clamp(28px,5vw,64px) 0 clamp(28px,4vw,48px)}
+.top p{font-size:clamp(1.1rem,1.6vw,1.3rem);line-height:1.45;margin-bottom:1.4rem}
+
+.split{--p:50%;position:relative;aspect-ratio:1442/860;border-radius:16px;overflow:hidden;background:var(--night);box-shadow:0 26px 60px #06121f80;outline:1px solid #ffffff30}
+.split img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:bottom}
+.split img+img{clip-path:inset(0 0 0 var(--p))}
+.split i{position:absolute;top:0;bottom:0;left:var(--p);width:4px;margin-left:-2px;background:var(--green);pointer-events:none}
+.split i::after{content:"";position:absolute;top:50%;left:50%;width:40px;height:40px;transform:translate(-50%,-50%);border-radius:50%;background:var(--green) linear-gradient(var(--ink),var(--ink)) center/16px 3px no-repeat;border:3px solid var(--ink)}
+.split input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
+.split:focus-within{outline:4px solid var(--green)}
+.cap{color:#b9c9d8;font-size:.92rem;padding:1rem 0 1.4rem}
+
+.dark{background:var(--night);color:#f3f8fc}
+.dark .mute{color:#b9c9d8}
+.dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-top:2rem}
+.dl section{display:flex;flex-direction:column;gap:.9rem;padding:1.5rem;border-radius:16px;background:#1b2836}
+.dl section.mine{background:var(--pale);color:var(--ink)}
+.dl section.mine .mute{color:#3d5162}
+.dl h3{font-size:1.5rem;font-weight:800;margin:0}
+.dl .links{display:grid;gap:.6rem;margin-top:auto}
+.dl .alt{border-color:currentColor;min-height:46px}
+
+.feat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2.2rem 4rem;margin-top:2.4rem}
+.feat div{border-top:4px solid var(--ink);padding-top:1rem}
+.feat h3{font-size:1.4rem;font-weight:800}
+.feat ul{margin:.6rem 0 0;padding-left:1.15rem}
+.feat li{margin:.35rem 0}
+.feat li::marker{color:var(--deep)}
+
+.pale{background:var(--pale)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:2.5rem 4rem;align-items:center}
+.steps{list-style:none;counter-reset:s;margin:1.8rem 0 0;padding:0;display:grid;gap:1.3rem}
+.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:1rem}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--ink);color:#fff;font-weight:800}
+.shot{aspect-ratio:1442/860;overflow:hidden;border-radius:16px;box-shadow:0 20px 45px #0d151e40}
+.shot img{width:100%;height:100%;object-fit:cover;object-position:bottom}
+
+.portal{background:var(--green)}
+.portal .steps{grid-template-columns:repeat(3,minmax(0,1fr));margin:2.2rem 0}
+.portal .steps li{grid-template-columns:minmax(0,1fr);align-content:start;gap:.8rem}
+.portal .lead{font-size:1.15rem;margin-top:1rem}
+
+.note{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2rem 4rem}
+footer{background:var(--ink);color:#c5d3df;padding:44px max(5vw,20px);font-size:.95rem}
+footer .in{display:flex;flex-wrap:wrap;gap:1rem 2rem;align-items:center}
+footer p{margin-right:auto}
+footer a{color:#fff;padding:.5rem 0}
+@media(max-width:860px){.top,.two,.note,.feat{grid-template-columns:minmax(0,1fr)}.dl,.portal .steps{grid-template-columns:minmax(0,1fr)}.portal .steps li{grid-template-columns:44px minmax(0,1fr)}.hero::before{left:20%}}
+@media(max-width:560px){nav .sec{display:none}.btn{width:100%}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="hero"><div class="in">
+  <nav>
+    <a class="logo" href="#top"><img src="img/icon.png" width="38" height="38" alt="">TuxPlayerX</a>
+    <a class="sec" href="#download" data-ro="Descarcă">Download</a>
+    <a class="sec" href="#features" data-ro="Funcții">Features</a>
+    <a class="sec" href="#portal">Device Portal</a>
+    <a class="sec" href="https://github.com/eoliann/TuxPlayerX">GitHub</a>
+    <div class="lang" role="group" aria-label="Language / Limbă"><button type="button" data-lang="en" aria-pressed="true" lang="en" aria-label="English">EN</button><button type="button" data-lang="ro" aria-pressed="false" lang="ro" aria-label="Română">RO</button></div>
+  </nav>
+  <div class="top" id="top">
+    <h1 data-ro="Playlisturile tale, pe orice ecran">Your playlists, on every screen</h1>
+    <div><p data-ro="TuxPlayerX este un player gratuit, cu sursă deschisă, pentru listele tale M3U și portalurile MAC. Rulează pe Windows, Linux, Android și Android TV.">TuxPlayerX is a free, open-source player for your own M3U playlists and MAC portals. It runs on Windows, Linux, Android and Android TV.</p>
+    <div class="row"><a class="btn solid" href="#download" data-ro="Descarcă TuxPlayerX">Download TuxPlayerX</a><a class="btn" href="https://github.com/eoliann/TuxPlayerX" data-ro="Vezi codul">View the code</a></div></div>
+  </div>
+  <div class="split"><img src="img/player-dark.png" width="1442" height="892" alt="TuxPlayerX player window in dark mode" data-ro-alt="Fereastra TuxPlayerX în modul întunecat"><img src="img/player-light.png" width="1442" height="892" alt="The same window in light mode" data-ro-alt="Aceeași fereastră în modul luminos"><i></i><input id="split" type="range" min="0" max="100" value="50" aria-label="Compare dark and light mode" data-ro-label="Compară modul întunecat cu cel luminos"></div>
+  <p class="cap" data-ro="Trage linia ca să compari modul întunecat cu cel luminos. Captură din versiunea pentru Windows.">Drag the line to compare dark and light mode. Shown on Windows.</p>
+</div></header>
+<main>
+<section class="band dark" id="download"><div class="in">
+  <h2 data-ro="Descarcă ultima versiune">Download the latest version</h2>
+  <div class="dl">
+    <section data-os="windows"><div><h3>Windows</h3><p class="mute"><span data-ver="desktop">2.2.8</span> · <span data-ro="aproximativ 5 MB">about 5 MB</span></p></div><p data-ro="Programul de instalare pentru calculator sau laptop.">Installer for your desktop or laptop.</p><div class="links"><a class="btn go" href="https://github.com/eoliann/TuxPlayerX/releases/latest/download/TuxPlayerXSetup.exe" data-ro="Descarcă pentru Windows">Download for Windows</a></div></section>
+    <section data-os="linux"><div><h3>Linux</h3><p class="mute"><span data-ver="desktop">2.2.8</span> · <span data-ro="aproximativ 7 MB, 64 de biți">about 7 MB, 64-bit</span></p></div><div class="links"><a class="btn go" href="https://github.com/eoliann/TuxPlayerX/releases/latest/download/TuxPlayerX_amd64.deb">Debian, Ubuntu, Mint (.deb)</a><a class="btn alt" href="https://github.com/eoliann/TuxPlayerX/releases/latest/download/TuxPlayerX_x86_64.rpm">Fedora (.rpm)</a><a class="btn alt" id="arch" href="https://github.com/eoliann/TuxPlayerX/releases/latest">Arch, CachyOS (.pkg.tar.zst)</a></div></section>
+    <section data-os="android"><div><h3>Android, Android TV</h3><p class="mute"><span data-ver="android">1.3.9</span> · <span data-ro="aproximativ 59 MB, Android 7 sau mai nou">about 59 MB, Android 7 or newer</span></p></div><p data-ro="Descarcă fișierul APK pe dispozitiv și permite instalarea din acea sursă.">Download the APK on the device and allow installing from that source.</p><div class="links"><a class="btn go" id="apk" href="https://github.com/eoliann/TuxPlayerX/releases/download/android-v1.3.9/TuxPlayerX-android.apk" data-ro="Descarcă APK">Download the APK</a></div></section>
+  </div>
+</div></section>
+
+<section class="band" id="features"><div class="in">
+  <h2 data-ro="Tot ce ai nevoie ca să urmărești">Everything you need to watch</h2>
+  <div class="feat">
+    <div><h3 data-ro="Canale live">Live channels</h3><ul>
+      <li data-ro="Rămâne rapid și cu liste foarte mari">Stays fast with very large playlists</li>
+      <li data-ro="Grupuri, căutare, favorite și canale recente">Groups, search, favorites and recent channels</li>
+      <li data-ro="Ghid TV din surse XMLTV și programul în curs">TV guide from XMLTV sources, with what's on now</li>
+      <li data-ro="Reluarea programelor trecute, dacă furnizorul păstrează arhiva">Catch-up, where your provider keeps an archive</li></ul></div>
+    <div><h3 data-ro="Filme și seriale">Movies and series</h3><ul>
+      <li data-ro="Postere, categorii, căutare și filtru după an">Posters, categories, search and a year filter</li>
+      <li data-ro="Sezoane și episoade, cu reluare de unde ai rămas">Seasons and episodes, resuming where you left off</li>
+      <li data-ro="Pentru abonamente Xtream și portaluri MAC">For Xtream subscriptions and MAC portals</li></ul></div>
+    <div><h3 data-ro="Subtitrări">Subtitles</h3><ul>
+      <li data-ro="Căutare pe Subs.ro, SubDL și OpenSubtitles, cu cheia ta API">Search Subs.ro, SubDL and OpenSubtitles with your own API key</li>
+      <li data-ro="Încărcare de fișiere SRT și reglarea întârzierii">Load SRT files and adjust the delay</li>
+      <li data-ro="Subtitrarea aleasă se păstrează pentru fiecare titlu">Your choice is remembered for each title</li></ul></div>
+    <div><h3 data-ro="Vizionare în felul tău">Watch your way</h3><ul>
+      <li data-ro="Descarcă filme și episoade complete pentru vizionare offline">Save complete movies and episodes for offline viewing</li>
+      <li data-ro="Fereastră Picture-in-Picture și deschidere în VLC, pe desktop">Picture-in-Picture window and VLC hand-off on desktop</li>
+      <li data-ro="Navigare cu telecomanda pe Android TV">Remote control navigation on Android TV</li>
+      <li data-ro="Copie de rezervă pentru abonamente, favorite și setări">Backup for subscriptions, favorites and settings</li></ul></div>
+  </div>
+</div></section>
+
+<section class="band pale"><div class="in two">
+  <div><h2 data-ro="Pornești în trei pași">Start in three steps</h2><ol class="steps">
+    <li><div><h3 data-ro="Adaugă abonamentul">Add your subscription</h3><p data-ro="Alege M3U sau MAC și completează adresa primită de la furnizorul tău.">Choose M3U or MAC and enter the address your provider gave you.</p></div></li>
+    <li><div><h3 data-ro="Încarcă lista">Load the list</h3><p data-ro="Canalele se păstrează local, ca să se deschidă repede data viitoare.">Channels are kept on your device, so they open quickly next time.</p></div></li>
+    <li><div><h3 data-ro="Alege și urmărește">Pick something and watch</h3><p data-ro="Caută un canal, un film sau un episod și pornește-l.">Find a channel, movie or episode and press play.</p></div></li></ol></div>
+  <div class="shot"><img src="img/subscriptions.png" width="1442" height="892" loading="lazy" alt="Adding a subscription in TuxPlayerX" data-ro-alt="Adăugarea unui abonament în TuxPlayerX"></div>
+</div></section>
+
+<section class="band portal" id="portal"><div class="in">
+  <h2 data-ro="Trimite listele pe televizor de pe telefon">Send playlists to your TV from your phone</h2>
+  <p class="lead" data-ro="Device Portal este opțional. Te scapă de scris adrese lungi cu telecomanda și păstrează lista de urmărit, progresul și titlurile văzute pe toate dispozitivele tale.">Device Portal is optional. It saves you from typing long addresses with a remote, and keeps your watchlist, progress and watched titles on all your devices.</p>
+  <ol class="steps">
+    <li><div><h3 data-ro="Creează contul">Create an account</h3><p data-ro="Înregistrează-te în portal și confirmă adresa de e‑mail.">Sign up in the portal and confirm your email address.</p></div></li>
+    <li><div><h3 data-ro="Asociază dispozitivul">Pair the device</h3><p data-ro="În aplicație, deschide Settings → Device Portal și scrie codul în portal.">In the app, open Settings → Device Portal and enter its code in the portal.</p></div></li>
+    <li><div><h3 data-ro="Trimite abonamentul">Send the subscription</h3><p data-ro="Aplicația îl adaugă singură când este deschisă.">The app adds it by itself while it is open.</p></div></li></ol>
+  <a class="btn solid" href="https://tpx.adymedia.ro/" data-ro="Deschide Device Portal">Open Device Portal</a>
+</div></section>
+
+<section class="band"><div class="in note">
+  <div><h3 data-ro="TuxPlayerX nu oferă conținut">TuxPlayerX provides no content</h3><p data-ro="Este doar un player. Nu oferă, nu vinde și nu găzduiește abonamente, liste, canale, filme sau seriale. Folosește numai surse pe care ai dreptul să le accesezi.">It is only a player. It does not provide, sell or host subscriptions, playlists, channels, movies or series. Use only sources you are authorized to access.</p></div>
+  <div><h3 data-ro="Despre formate">About formats</h3><p data-ro="Pe Windows și Linux, canalele pe care playerul intern nu le poate reda trec prin VLC, dacă este instalat. Pe Android, unele formate HEVC sau AC-3 depind de dispozitiv.">On Windows and Linux, channels the built-in player can't handle go through VLC when it is installed. On Android, some HEVC or AC-3 formats depend on the device.</p></div>
+</div></section>
+</main>
+<footer><div class="in"><p data-ro="TuxPlayerX, software liber sub licența MIT.">TuxPlayerX, free software under the MIT License.</p><a href="https://github.com/eoliann/TuxPlayerX/releases" data-ro="Toate versiunile">All releases</a><a href="https://github.com/eoliann/TuxPlayerX/issues" data-ro="Raportează o problemă">Report a problem</a><a href="https://t.me/tuxpulse">Telegram</a><a href="https://www.paypal.com/donate/?hosted_button_id=PTH2EXUDS423S" data-ro="Donează prin PayPal">Donate with PayPal</a><a href="https://revolut.me/adriannm9" data-ro="Donează prin Revolut">Donate with Revolut</a></div></footer>
+<script>
+{
+const $=(s)=>[...document.querySelectorAll(s)];
+const texts=$('[data-ro]').map(e=>[e,e.textContent,e.dataset.ro]);
+const attrs=[...$('[data-ro-alt]').map(e=>[e,'alt',e.alt,e.dataset.roAlt]),...$('[data-ro-label]').map(e=>[e,'aria-label',e.getAttribute('aria-label'),e.dataset.roLabel])];
+const setLang=l=>{const ro=l==='ro';document.documentElement.lang=l;for(const[e,en,r]of texts)e.textContent=ro?r:en;for(const[e,a,en,r]of attrs)e.setAttribute(a,ro?r:en);for(const b of $('[data-lang]'))b.setAttribute('aria-pressed',b.dataset.lang===l)};
+let saved;try{saved=localStorage.getItem('lang')}catch{}
+setLang((saved||navigator.language||'en').toLowerCase().startsWith('ro')?'ro':'en');
+for(const b of $('[data-lang]'))b.onclick=()=>{setLang(b.dataset.lang);try{localStorage.setItem('lang',b.dataset.lang)}catch{}};
+const range=document.getElementById('split'),move=()=>range.parentElement.style.setProperty('--p',range.value+'%');range.oninput=move;move();
+const ua=navigator.userAgent,os=/Android/.test(ua)?'android':/Windows/.test(ua)?'windows':/Linux/.test(ua)?'linux':'';
+if(os)document.querySelector(`[data-os=${os}]`).classList.add('mine');
+// Android has its own release line, so its newest version is looked up. The links above work without this.
+const base='https://github.com/eoliann/TuxPlayerX/releases/download/';
+fetch('https://api.github.com/repos/eoliann/TuxPlayerX/releases?per_page=30').then(r=>r.ok?r.json():[]).then(list=>{
+ const newest=re=>list.filter(r=>!r.draft&&!r.prerelease&&re.test(r.tag_name)).sort((a,b)=>b.published_at.localeCompare(a.published_at))[0];
+ const show=(k,v)=>$(`[data-ver=${k}]`).forEach(e=>e.textContent=v);
+ const has=(r,n)=>r.assets.some(a=>a.name===n);
+ const a=newest(/^android-v\d+\.\d+\.\d+$/),d=newest(/^v\d+\.\d+\.\d+$/);
+ if(a&&has(a,'TuxPlayerX-android.apk')){show('android',a.tag_name.slice(9));document.getElementById('apk').href=base+a.tag_name+'/TuxPlayerX-android.apk'}
+ if(d){const v=d.tag_name.slice(1),n=`tuxplayerx-bin-${v}-1-x86_64.pkg.tar.zst`;show('desktop',v);if(has(d,n))document.getElementById('arch').href=base+d.tag_name+'/'+n}
+}).catch(()=>{});
+}
+</script>
+</body>
+</html>
